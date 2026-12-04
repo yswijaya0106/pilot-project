@@ -50,7 +50,9 @@ Dibuat di tugas walking skeleton fitur 001; sebelum itu belum ada kode.
 - Sinkronkan branch kerja dengan branch tujuan PR (`main`):
     - Belum di-push: `git fetch` lalu `git rebase origin/main`.
     - Sudah di-push: `git fetch` lalu `git merge origin/main`. Jangan rebase.
-- Setelah langkah selesai, catat waktu mulai/selesai dan hasilnya di `docs/pilot/LOG.md`.
+- Keputusan gerbang (G1, plan, G2, G8, penyimpangan dari dokumen yang disetujui) ditanyakan langsung ke PO di sesi; jawabannya dicatat di PR/spec. Checkbox PR tidak dihitung (standar 3, v1.17).
+- Tingkat Besar: jalankan review subagent `reviewer`/`security` sebelum PR; setiap temuan diperbaiki dengan test reproduksi lebih dulu (standar G6, v1.17).
+- Setelah langkah selesai, catat langkah dan hasilnya di `docs/pilot/LOG.md`; waktu diambil dari timestamp git/GitHub, bukan ditulis dari ingatan (standar 9, v1.17).
 
 ## Dilarang
 - Commit secret/credential; mengubah file di luar cakupan tugas

@@ -31,3 +31,7 @@ dengan pencatatan waktu, gerbang, dan friksi. Hasilnya menjadi masukan untuk log
 - Setiap langkah selesai → satu baris di LOG.md (waktu WIB, pelaksana, model, hasil, friksi).
 - Angka token/biaya hanya dicatat dari sumber terukur; bila tidak tersedia, tulis "tidak terukur", jangan diperkirakan.
 - Keputusan pilot: lanjut / revisi / rombak sesuai kriteria 9.1.
+
+## Versi standar yang diukur
+- Fitur 001 dan 002: v1.14 (salinan di repo saat itu).
+- Mulai fitur 003: v1.17 (memuat 19 friksi dari fitur 001–002; 12.20). Perbandingan 002 → 003 menunjukkan efek revisi.
