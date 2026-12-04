@@ -1,4 +1,4 @@
-# Standar Inti — Pengembangan Aplikasi Berbasis AI Agent (v1.14)
+# Standar Inti — Pengembangan Aplikasi Berbasis AI Agent (v1.17)
 
 > Ringkasan **wajib** dari `STANDAR-PENGEMBANGAN-APLIKASI.md`. Dimuat agen dan developer setiap
 > sesi (dirujuk dari `CLAUDE.md`). Detail, alasan, dan template ada di dokumen lengkap: buka
@@ -32,19 +32,20 @@ Ragu → pilih tingkat lebih tinggi. Reviewer boleh menaikkan tingkat.
 7. **Batch kecil.** Satu tugas = satu branch/worktree = satu PR (target < 400 baris, ≤ 10 file, satu modul). Lebih dari
    itu → pecah PR atau tulis justifikasi di deskripsi; tanpa justifikasi, agen review menandai [PERLU PERBAIKAN].
 8. **Sinkronkan dengan branch tujuan PR.** Belum di-push → rebase; sudah di-push → merge. Tanpa
-   force push.
+   force push. Tanpa PR bertumpuk: PR dibuka setelah PR sebelumnya di-merge.
 9. **3 kali gagal** pada tugas yang sama → tandai `blocked`, eskalasi ke manusia.
+10. **Keputusan gerbang** (G1, plan, G2, G8, penyimpangan) ditanyakan langsung ke pemutus dan jawabannya dicatat; checkbox PR tidak dihitung.
 
 ## 3. Gerbang kualitas (§7)
 
 | | Gerbang | Inti |
 |---|---|---|
-| G1 | Spec lengkap | Tanpa `[NEEDS CLARIFICATION]`; AC & NFR terukur; setiap AC bisa diturunkan jadi ≥ 1 test case (diverifikasi QA, atau PO pada profil Minimal) |
+| G1 | Spec lengkap | Tanpa `[NEEDS CLARIFICATION]` (`[DEFAULT]` dikonfirmasi PO); AC & NFR terukur; setiap AC bisa diturunkan jadi ≥ 1 test case (diverifikasi QA, atau PO pada profil Minimal) |
 | G2 | Konsistensi | Setiap REQ punya tugas, setiap AC punya rencana test |
 | G3 | Lint & format | Otomatis lewat hook setiap edit |
 | G4 | Test hijau | Di CI pada hasil gabungan dengan branch tujuan. Repo lama dengan test merah: tidak ada regresi vs baseline branch tujuan |
 | G5 | Keamanan | SAST, secret scan, dependency (CVE + lisensi); Besar: threat model ditinjau |
-| G6 | Review | Agen review CI/subagent + ≥ 1 manusia senior; [BLOCKER] dijawab sebelum merge |
+| G6 | Review | Agen review CI/subagent + ≥ 1 manusia senior; [BLOCKER] dijawab sebelum merge; Besar: + review subagent wajib (semua profil) |
 | G7 | Deploy aman | Bertahap (canary/staged rollout) + kill switch; mobile tidak bisa rollback |
 | G8 | QA & UAT | QA: regresi manual + exploratory + sign-off; lalu PO/bisnis menguji skenario AC di build yang sama |
 
@@ -55,7 +56,7 @@ Test (§7.2):
   (jam/timezone/random di-inject), bug fix diawali test reproduksi, assertion spesifik.
 - **Integritas: dilarang menghapus, men-skip, atau melonggarkan test / nilai harapan / threshold
   coverage supaya hijau.** Bila test lama memang salah, berhenti dan jelaskan; reviewer manusia memutuskan.
-- Diff coverage PR ≥ target constitution; coverage total tidak boleh turun.
+- Diff coverage PR ≥ target constitution; coverage total tidak boleh turun. Diukur lintas paket; parameter runtime test (timeout, pool) sama dengan produksi.
 - Data test sintetis (factory/fixture), tanpa data produksi; mobile diuji di matriks perangkat proyek.
 - Test case (§7.4): draf `test-cases.md` dari AC di fase 4 (`/test-cases`), ≥ 1 positif per AC + negatif bila ada
   input/aturan/kondisi gagal; kelas Auto-Unit/Auto-API (utamakan) · Auto-E2E · Manual · Kandidat-Auto; QA menyetujui.
@@ -153,3 +154,13 @@ repo dengan graf kode (§4.4, satu tool per proyek): cari simbol berkualifikasi 
 `/compact` bila sesi panjang · satu sesi = satu tugas (`/clear` saat ganti tugas) · beri referensi konkret (file, fungsi, pola) ·
 koreksi lebih awal · transkrip lokal dibersihkan sesuai `cleanupPeriodDays` · developer pembuka
 PR bertanggung jawab penuh atas isinya dan harus bisa menjelaskannya.
+
+## 10. Harness & tugas multi-sesi (§4.6)
+
+- Konfigurasi harness (`CLAUDE.md`, `.claude/`, `.mcp.json`, prompt agen CI) = kode: diubah lewat PR, `.claude/HARNESS.md`
+  diperbarui, eval §9.1 dilampirkan. Override pribadi (`settings.local.json`, `CLAUDE.local.md`) tidak boleh melonggarkan `deny` tim.
+- Kesalahan berulang → jadikan lint/test/hook dulu, lalu skill, baru `CLAUDE.md`.
+- Tugas multi-sesi: mulai dengan `specs/NNN/progress.md` + `git log` + test terkait (harus hijau); satu tugas per sesi;
+  commit checkpoint tiap langkah hijau; perbarui `progress.md` sebelum sesi berakhir atau `/compact`; status maju hanya dengan bukti.
+- Parameter & indikator harness (§4.6.1): ukur dengan **biaya per tugas yang diterima**, rework < 30%, temuan review salah < 30%;
+  nilai proyek dicatat di `HARNESS.md`.
