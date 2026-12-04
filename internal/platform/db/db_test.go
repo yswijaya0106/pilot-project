@@ -338,3 +338,37 @@ func checkViolation(t *testing.T, pool interface {
 		t.Errorf("%s: err = %v, want check_violation (23514)", name, err)
 	}
 }
+
+// Migrasi 0004 (spec 003): satu pembayaran aktif per order, status dan provider_ref terjaga.
+func TestMigration0004_PaymentConstraints(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	var cartID, orderID string
+	mustScan(t, pool.QueryRow(ctx, `INSERT INTO carts (token_hash) VALUES (sha256('t1')) RETURNING id`), &cartID)
+	mustScan(t, pool.QueryRow(ctx, `INSERT INTO orders (cart_id, total_amount, customer_name, customer_email, customer_phone, shipping_address, expires_at)
+		VALUES ($1, 1000, 'Budi Uji', 'budi.uji@example.test', '+6281200000001', 'Jl. Contoh No. 1, Jakarta', now()) RETURNING id`, cartID), &orderID)
+	ins := func(ref, status string) error {
+		_, err := pool.Exec(ctx, "INSERT INTO payments (order_id, provider_ref, amount, status) VALUES ($1, $2, 1000, $3)", orderID, ref, status)
+		return err
+	}
+	if err := ins("fp_aaaaaaaaaaaaaaaaaaaaaa", "PENDING"); err != nil {
+		t.Fatalf("pembayaran pertama: %v", err)
+	}
+	if err := ins("fp_bbbbbbbbbbbbbbbbbbbbbb", "PENDING"); err == nil {
+		t.Error("pembayaran PENDING kedua untuk order yang sama diterima")
+	}
+	if err := ins("fp_cccccccccccccccccccccc", "FAILED"); err != nil {
+		t.Errorf("pembayaran FAILED tambahan ditolak: %v", err)
+	}
+	if err := ins("fp_aaaaaaaaaaaaaaaaaaaaaa", "FAILED"); err == nil {
+		t.Error("provider_ref duplikat diterima")
+	}
+	checkViolation(t, pool, "status tidak dikenal", "UPDATE payments SET status = 'REFUNDED' WHERE provider_ref = 'fp_cccccccccccccccccccccc'")
+	if _, err := pool.Exec(ctx, "INSERT INTO webhook_events (event_id, result) VALUES ('evt-1', 'PROCESSED')"); err != nil {
+		t.Fatalf("webhook_events: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO webhook_events (event_id, result) VALUES ('evt-1', 'PROCESSED')"); err == nil {
+		t.Error("event_id duplikat diterima")
+	}
+	checkViolation(t, pool, "result webhook tidak dikenal", "INSERT INTO webhook_events (event_id, result) VALUES ('evt-2', 'processd')")
+}
