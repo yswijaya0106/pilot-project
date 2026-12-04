@@ -9,6 +9,10 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB. Token/biaya hanya dari sumb
 | 1 | 2026-12-04 | 09:20 | 09:30 | Kickoff: pertanyaan blocking (11.0 langkah 2) | Agen (Opus) + PO | 4 pertanyaan: domain, stack, cakupan, agen CI | Dijawab PO; semua memakai usulan default | tidak terukur |
 | 2 | 2026-12-04 | 09:30 | 09:31 | Inisialisasi repo + proteksi `main` | Agen (Opus) | README, .gitignore, branch protection | Selesai | tidak terukur |
 | 3 | 2026-12-04 | 09:31 | 09:35 | Fase 0: fondasi (11.1) | Agen (Opus) | CLAUDE.md, constitution, settings + hooks, 3 subagent, skill logging, 5 slash command, .mcp.json, CI, agen review (nonaktif), template PR, ADR 0001, protokol pilot | PR fase 0 menunggu review PO | tidak terukur |
+| 4 | 2026-12-04 | 09:35 | 09:36 | CI pertama PR #1 + status check wajib | CI + agen (Opus) | lint/test/security lulus; `review` dilewati (nonaktif); 3 check dijadikan wajib di `main` | Selesai | — |
+| 5 | 2026-12-04 | 09:35 | 09:37 | Kickoff paket A–H (11.0) | Agen (Opus) | docs/kickoff.md (90 baris): 7 BR, 5 fitur, 6 asumsi, 3 pertanyaan non-blocking | Menunggu konfirmasi asumsi S3–S6 | tidak terukur |
+| 6 | 2026-12-04 | 09:36 | 09:37 | Fase 1–2: spec 001 (template 12.3) | Agen (Opus) | spec.md (59 baris): 6 REQ, 11 AC, 3 default `[NEEDS CLARIFICATION]` | Menunggu G1 (PO) | tidak terukur |
+| 7 | 2026-12-04 | 09:37 | 09:37 | Fase 3: plan 001 + kontrak (template 12.4) | Agen (Opus) | plan.md (86 baris), contracts/catalog.yaml (OpenAPI 3.1, 4 path) | Draf; menunggu G1 lalu review tech lead | tidak terukur |
 
 ## Friksi standar
 
@@ -22,3 +26,6 @@ Aturan yang ambigu, bertentangan, atau terlalu berat saat diterapkan. Diusulkan 
 | F4 | 7, G3–G5 | CI fase 0 tidak punya kode untuk diuji | Langkah Go bersyarat `hashFiles('go.mod')` | Tidak perlu aturan baru; contoh di 11.1 |
 | F5 | 8, 12.10 | Versi Claude Code wajib di-pin, tetapi tidak ada sumber versi yang ditetapkan | Repository variable `CLAUDE_CODE_VERSION`, job gagal bila kosong | Sebut sumber versi (mis. versi yang lulus eval 9.1) |
 | F6 | 8 | Repo publik tidak dibahas (identitas commit, data di issue/PR) | Identitas commit memakai alamat noreply; aturan "repo publik" di CLAUDE.md | Tambah butir repo publik di guardrail 8 |
+| F7 | 2, G1 → fase 3 | Plan seharusnya disusun setelah G1, tetapi dengan agen menunggu G1 dulu menambah satu putaran tunggu | Plan disusun sebagai draf "menunggu G1" dalam PR yang sama | Izinkan spec + draf plan dalam satu PR untuk tingkat Sedang; plan tidak boleh di-merge sebelum G1 |
+| F8 | 12.3 | Template spec tidak punya tempat untuk pekerjaan teknis non-fitur (walking skeleton) | Ditulis di tujuan spec 001 dan sebagai komponen di plan | Tambah baris "Pekerjaan pendukung" di template plan 12.4 |
+| F9 | G1, 10 DoR, 12.3 | DoR mensyaratkan tanpa `[NEEDS CLARIFICATION]`, tetapi 11.0 menganjurkan default untuk butir non-blocking; tidak jelas apakah default yang belum dikonfirmasi memblokir G1 | Default ditulis eksplisit; PO mengonfirmasi saat G1 | Bedakan `[NEEDS CLARIFICATION]` (blocking) dan `[DEFAULT]` (non-blocking, dikonfirmasi saat G1) |
