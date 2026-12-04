@@ -17,7 +17,12 @@ from pathlib import Path
 API_URL = "https://api.deepseek.com/chat/completions"
 DEFAULT_MODEL = "deepseek-v4-pro"
 LIGHT_MODEL = "deepseek-flash"
-MAX_OUTPUT_TOKENS = 16000  # termasuk penalaran mode thinking (bawaan deepseek-v4-pro); 4000 habis untuk penalaran
+# Termasuk penalaran mode thinking (bawaan menyala, effort "high"). PR #27: 4000 dan 16000 token habis seluruhnya untuk
+# penalaran pada effort bawaan; dengan effort "low" penalaran jauh lebih pendek. Dokumentasi DeepSeek (2026-12-04):
+# reasoning_effort none/low/high/max; bawaan max_tokens thinking 64K.
+MAX_OUTPUT_TOKENS = 32000
+DEFAULT_REASONING_EFFORT = "low"
+EFFORTS = ("none", "low", "high", "max")
 MAX_ATTEMPTS = 3
 TIMEOUT_S = 240
 CONTEXT_BUDGET = 150_000  # karakter isi (± 40k token); batas biaya per review
@@ -47,6 +52,14 @@ def choose_model(diff, env):
     if not any(CODE_EXT.search(p) for p in changed_files(diff)):
         return LIGHT_MODEL
     return DEFAULT_MODEL
+
+
+def choose_effort(env):
+    """reasoning_effort dari variable DEEPSEEK_REASONING_EFFORT (bawaan low); nilai lain ditolak."""
+    effort = env.get("DEEPSEEK_REASONING_EFFORT") or DEFAULT_REASONING_EFFORT
+    if effort not in EFFORTS:
+        raise SystemExit(f"DEEPSEEK_REASONING_EFFORT harus salah satu dari {', '.join(EFFORTS)}")
+    return effort
 
 
 def _clip(text, limit):
@@ -95,13 +108,14 @@ def _http_post(url, headers, body, timeout):
         return e.code, e.read().decode(errors="replace")
 
 
-def call_model(context, system, model, key, post=_http_post, sleep=time.sleep):
+def call_model(context, system, model, key, post=_http_post, sleep=time.sleep, effort=DEFAULT_REASONING_EFFORT):
     """Satu review; retry untuk 429/5xx. Pesan error tidak pernah memuat kunci."""
     body = json.dumps({
         "model": model,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": context}],
         "max_tokens": MAX_OUTPUT_TOKENS,
-        "temperature": 0.2,
+        "reasoning_effort": effort,
+        "temperature": 0.2,  # diabaikan di mode thinking; berlaku bila effort "none"
         "stream": False,
     })
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
@@ -130,11 +144,12 @@ def main():
     out = root / "build/ai-review"
     diff = (out / "diff.patch").read_text(encoding="utf-8", errors="replace")
     model = choose_model(diff, env)
+    effort = choose_effort(env)
     system = (root / "scripts/ci/ai-review/prompt-deepseek.md").read_text(encoding="utf-8")
     context = build_context(root, out)
-    print(f"model: {model}; konteks {len(context)} karakter; file berubah {len(changed_files(diff))}")
-    review, usage = call_model(context, system, model, env["DEEPSEEK_API_KEY"])
-    (out / "review.md").write_text(f"{review}\n\n_Model: DeepSeek `{model}`._\n", encoding="utf-8")
+    print(f"model: {model}; reasoning_effort: {effort}; konteks {len(context)} karakter; file berubah {len(changed_files(diff))}")
+    review, usage = call_model(context, system, model, env["DEEPSEEK_API_KEY"], effort=effort)
+    (out / "review.md").write_text(f"{review}\n\n_Model: DeepSeek `{model}`, reasoning_effort `{effort}`._\n", encoding="utf-8")
     (out / "usage.json").write_text(json.dumps({"model": model, **usage}), encoding="utf-8")
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary:
