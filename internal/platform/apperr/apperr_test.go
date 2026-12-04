@@ -13,6 +13,13 @@ func TestHTTPStatus(t *testing.T) {
 		ProductNotFound: http.StatusNotFound,
 		Internal:        http.StatusInternalServerError,
 		Code("UNKNOWN"): http.StatusInternalServerError,
+		CartNotFound:         http.StatusNotFound,
+		OrderNotFound:        http.StatusNotFound,
+		CartCheckedOut:       http.StatusConflict,
+		CartLimitExceeded:    http.StatusConflict,
+		OutOfStock:           http.StatusConflict,
+		RequestInProgress:    http.StatusConflict,
+		IdempotencyKeyReused: http.StatusUnprocessableEntity,
 	}
 	for code, want := range cases {
 		if got := HTTPStatus(code); got != want {

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -57,9 +59,10 @@ func TestMigrate_ConcurrentRunsApplyOnce(t *testing.T) {
 			t.Fatalf("migrasi paralel: %v", err)
 		}
 	}
+	files, _ := fs.Glob(migrations.FS, "*.sql")
 	var n int
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&n); err != nil || n != 1 {
-		t.Fatalf("schema_migrations = %d baris (err %v), want 1", n, err)
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&n); err != nil || n != len(files) {
+		t.Fatalf("schema_migrations = %d baris (err %v), want %d (satu per file migrasi)", n, err, len(files))
 	}
 }
 
@@ -273,5 +276,65 @@ func TestMigrate_RejectsEmptyFile(t *testing.T) {
 	pool := dbtest.NewSchema(t)
 	if err := db.Migrate(context.Background(), pool, fstest.MapFS{"0001_empty.sql": {Data: []byte("  \n")}}); err == nil {
 		t.Fatal("Migrate file kosong: error = nil")
+	}
+}
+
+// Migrasi 0002 (spec 002): constraint keranjang/order dan riwayat status append-only.
+func TestMigration0002_CartOrderConstraints(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	var productID, cartID, orderID string
+	mustScan(t, pool.QueryRow(ctx, `INSERT INTO products (sku, name, price_amount) VALUES ('P-001', 'Kopi', 150000) RETURNING id`), &productID)
+	mustScan(t, pool.QueryRow(ctx, `INSERT INTO carts (token_hash) VALUES (sha256('t1')) RETURNING id`), &cartID)
+
+	checkViolation(t, pool, "kuantitas 0", "INSERT INTO cart_items (cart_id, product_id, quantity) VALUES ($1, $2, 0)", cartID, productID)
+	checkViolation(t, pool, "kuantitas 11", "INSERT INTO cart_items (cart_id, product_id, quantity) VALUES ($1, $2, 11)", cartID, productID)
+	checkViolation(t, pool, "status keranjang tidak dikenal", "UPDATE carts SET status = 'LOST' WHERE id = $1", cartID)
+	if _, err := pool.Exec(ctx, "INSERT INTO cart_items (cart_id, product_id, quantity) VALUES ($1, $2, 10)", cartID, productID); err != nil {
+		t.Fatalf("kuantitas 10: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO carts (token_hash) VALUES (sha256('t1'))"); err == nil {
+		t.Error("token_hash duplikat diterima")
+	}
+
+	mustScan(t, pool.QueryRow(ctx, `INSERT INTO orders (cart_id, total_amount, customer_name, customer_email, customer_phone, shipping_address, expires_at)
+		VALUES ($1, 1500000, 'Budi Uji', 'budi.uji@example.test', '+6281200000001', 'Jl. Contoh No. 1, Jakarta', now() + interval '15 minutes')
+		RETURNING id`, cartID), &orderID)
+	checkViolation(t, pool, "status order tidak dikenal", "UPDATE orders SET status = 'SHIPPED' WHERE id = $1", orderID)
+	checkViolation(t, pool, "mata uang selain IDR", "UPDATE orders SET currency = 'USD' WHERE id = $1", orderID)
+	if _, err := pool.Exec(ctx, `INSERT INTO orders (cart_id, total_amount, customer_name, customer_email, customer_phone, shipping_address, expires_at)
+		VALUES ($1, 1, 'x', 'x@example.test', '+6281200000001', 'Jl. Contoh No. 1', now())`, cartID); err == nil {
+		t.Error("order kedua untuk keranjang yang sama diterima (cart_id harus unik)")
+	}
+
+	// TC-002-26 (AC-002-13): riwayat status append-only.
+	if _, err := pool.Exec(ctx, "INSERT INTO order_status_history (order_id, from_status, to_status, reason) VALUES ($1, NULL, 'PENDING_PAYMENT', 'checkout')", orderID); err != nil {
+		t.Fatalf("insert riwayat: %v", err)
+	}
+	for name, q := range map[string]string{
+		"UPDATE": "UPDATE order_status_history SET reason = 'diubah' WHERE order_id = $1",
+		"DELETE": "DELETE FROM order_status_history WHERE order_id = $1",
+	} {
+		if _, err := pool.Exec(ctx, q, orderID); err == nil || !strings.Contains(err.Error(), "append-only") {
+			t.Errorf("%s riwayat: err = %v, want ditolak trigger append-only", name, err)
+		}
+	}
+}
+
+func mustScan(t *testing.T, row interface{ Scan(...any) error }, dst *string) {
+	t.Helper()
+	if err := row.Scan(dst); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+}
+
+func checkViolation(t *testing.T, pool interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, name, q string, args ...any) {
+	t.Helper()
+	_, err := pool.Exec(context.Background(), q, args...)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+		t.Errorf("%s: err = %v, want check_violation (23514)", name, err)
 	}
 }

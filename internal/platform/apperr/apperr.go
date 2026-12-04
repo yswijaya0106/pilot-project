@@ -39,3 +39,17 @@ func HTTPStatus(c Code) int {
 	}
 	return http.StatusInternalServerError
 }
+
+// Kode error fitur 002 (contracts/cart-order.yaml). Diisi di commit implementasi T1.
+const (
+	CartNotFound         Code = "CART_NOT_FOUND"
+	CartCheckedOut       Code = "CART_CHECKED_OUT"
+	CartLimitExceeded    Code = "CART_LIMIT_EXCEEDED"
+	OutOfStock           Code = "OUT_OF_STOCK"
+	OrderNotFound        Code = "ORDER_NOT_FOUND"
+	IdempotencyKeyReused Code = "IDEMPOTENCY_KEY_REUSED"
+	RequestInProgress    Code = "REQUEST_IN_PROGRESS"
+)
+
+// WithDetails menambahkan field tambahan ke objek error respons (mis. "fields", "shortages").
+func (e *Error) WithDetails(key string, v any) *Error { return e }
