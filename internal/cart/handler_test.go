@@ -3,6 +3,7 @@ package cart
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -107,6 +108,27 @@ func TestInvalidIDsRejected(t *testing.T) {
 		rec := do(t, store, method, target, "Bearer "+goodToken, body)
 		if rec.Code != http.StatusBadRequest || store.setCalls != 0 {
 			t.Fatalf("%s: %d %s", target, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+type failingStore struct{ fakeStore }
+
+func (failingStore) Create(context.Context, []byte) (string, error) {
+	return "", errors.New("db: connection refused at 10.0.0.5")
+}
+func (failingStore) Get(context.Context, string) (Cart, error) {
+	return Cart{}, errors.New("db: connection refused at 10.0.0.5")
+}
+
+func TestStoreFailureIsInternalWithoutDetails(t *testing.T) {
+	for _, c := range []struct{ method, target string }{
+		{http.MethodPost, "/v1/carts"},
+		{http.MethodGet, "/v1/carts/" + cartID},
+	} {
+		rec := do(t, &failingStore{}, c.method, c.target, "Bearer "+goodToken, "")
+		if rec.Code != http.StatusInternalServerError || parseErr(t, rec).Error.Code != "INTERNAL" || strings.Contains(rec.Body.String(), "10.0.0.5") {
+			t.Fatalf("%s %s: %d %s", c.method, c.target, rec.Code, rec.Body.String())
 		}
 	}
 }

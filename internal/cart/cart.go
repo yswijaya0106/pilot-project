@@ -28,7 +28,7 @@ type Item struct {
 }
 
 // Subtotal = harga satuan × kuantitas.
-func (i Item) Subtotal() int64 { return 0 }
+func (i Item) Subtotal() int64 { return i.UnitPrice * int64(i.Quantity) }
 
 // Cart adalah keranjang beserta isinya.
 type Cart struct {
@@ -38,7 +38,13 @@ type Cart struct {
 }
 
 // Total adalah jumlah subtotal semua item.
-func (c Cart) Total() int64 { return 0 }
+func (c Cart) Total() int64 {
+	var t int64
+	for _, it := range c.Items {
+		t += it.Subtotal()
+	}
+	return t
+}
 
 // Error domain keranjang.
 var (
