@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -235,4 +236,42 @@ func (p *toggleProxy) handle(client net.Conn) {
 	go func() { _, _ = io.Copy(server, client); _ = server.Close() }()
 	_, _ = io.Copy(client, server)
 	_ = client.Close()
+}
+
+func TestMigrate_FailedMigrationRollsBack(t *testing.T) {
+	pool := dbtest.NewSchema(t)
+	ctx := context.Background()
+	bad := fstest.MapFS{
+		"0001_ok.sql":     {Data: []byte("CREATE TABLE a (id int);")},
+		"0002_broken.sql": {Data: []byte("CREATE TABLE b (id int); SELECT * FROM tabel_tidak_ada;")},
+	}
+	if err := db.Migrate(ctx, pool, bad); err == nil {
+		t.Fatal("Migrate dengan SQL rusak: error = nil")
+	}
+	var applied []string
+	rows, err := pool.Query(ctx, "SELECT version FROM schema_migrations ORDER BY version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		applied = append(applied, v)
+	}
+	if len(applied) != 1 || applied[0] != "0001_ok.sql" {
+		t.Fatalf("migrasi tercatat = %v, want hanya 0001_ok.sql", applied)
+	}
+	var bExists bool
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('b') IS NOT NULL").Scan(&bExists); err != nil || bExists {
+		t.Fatalf("tabel b dari migrasi gagal tetap ada (err %v); transaksi tidak di-rollback", err)
+	}
+}
+
+func TestMigrate_RejectsEmptyFile(t *testing.T) {
+	pool := dbtest.NewSchema(t)
+	if err := db.Migrate(context.Background(), pool, fstest.MapFS{"0001_empty.sql": {Data: []byte("  \n")}}); err == nil {
+		t.Fatal("Migrate file kosong: error = nil")
+	}
 }

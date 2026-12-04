@@ -51,7 +51,7 @@ jobs:
         with: { go-version-file: go.mod }
       - name: test
         if: hashFiles('go.mod') != ''
-        run: go test -race -count=1 -coverprofile=coverage.out ./...
+        run: go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
       - name: ringkasan coverage
         if: hashFiles('go.mod') != ''
         run: go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"

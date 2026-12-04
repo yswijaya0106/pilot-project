@@ -14,13 +14,16 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/yswijaya0106/pilot-project/internal/platform/config"
+	"github.com/yswijaya0106/pilot-project/internal/platform/db"
 	"github.com/yswijaya0106/pilot-project/internal/platform/httpx"
 	"github.com/yswijaya0106/pilot-project/internal/platform/logging"
+	"github.com/yswijaya0106/pilot-project/migrations"
 )
 
 // requestTimeout membatasi setiap request (plan 001: timeout 2 s).
@@ -39,10 +42,11 @@ func newRouter() *http.ServeMux {
 }
 
 // newHandler memasang route dan rangkaian middleware (trace, access log, metrik, recover, timeout).
-func newHandler(log *slog.Logger) http.Handler {
+func newHandler(log *slog.Logger, pinger db.Pinger) http.Handler {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	mux := newRouter()
+	mux.Handle("GET /readyz", db.ReadyHandler(pinger))
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	return httpx.Chain(mux, httpx.Options{Logger: log, Timeout: requestTimeout, Registry: reg})
 }
@@ -58,13 +62,19 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 		return fmt.Errorf("logger: %w", err)
 	}
 
+	pool, err := openDatabase(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", cfg.HTTPAddr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", cfg.HTTPAddr, err)
 	}
 	srv := &http.Server{
-		Handler:           newHandler(log),
+		Handler:           newHandler(log, pool),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -87,13 +97,34 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	if err := shutdown(shutdownCtx, srv, errc); err != nil {
+		return err
+	}
+	log.InfoContext(shutdownCtx, "server stopped")
+	return nil
+}
+
+// openDatabase membuat pool dan menjalankan migrasi yang belum diterapkan.
+func openDatabase(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error) {
+	pool, err := db.Open(ctx, db.Options{URL: cfg.DatabaseURL, MaxConns: cfg.DBMaxConns})
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	if err := db.Migrate(ctx, pool, migrations.FS); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("migrasi: %w", err)
+	}
+	return pool, nil
+}
+
+// shutdown berhenti menerima koneksi baru dan menunggu request berjalan selesai dalam batas waktu ctx.
+func shutdown(ctx context.Context, srv *http.Server, errc <-chan error) error {
+	if err := srv.Shutdown(ctx); err != nil {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve: %w", err)
 	}
-	log.InfoContext(shutdownCtx, "server stopped")
 	return nil
 }
 
