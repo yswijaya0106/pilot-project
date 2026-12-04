@@ -2,6 +2,7 @@ package payment_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 	"testing"
@@ -143,42 +144,47 @@ func TestTC003_17_ConcurrentJobs(t *testing.T) {
 // setiap order tepat satu status akhir (PAID+PAID, atau EXPIRED+PAID_LATE), stok konsisten, tanpa deadlock/5xx.
 func TestTC003_18_WebhookRacesJob(t *testing.T) {
 	for round := range 10 {
-		e := newEnv(t)
-		pid := e.product(t, "RACE", 1000)
-		orders := e.seedOrders(t, pid, 50, 1, time.Now().Add(-time.Millisecond))
-		onHand0, reserved0 := e.stockLevel(t, pid)
-		var wg sync.WaitGroup
+		// Subtest per putaran: pool DB-nya ditutup di akhir putaran (10 pool sekaligus menghabiskan max_connections).
+		t.Run(fmt.Sprintf("putaran-%d", round), func(t *testing.T) { raceRound(t, round) })
+	}
+}
+
+func raceRound(t *testing.T, round int) {
+	e := newEnv(t)
+	pid := e.product(t, "RACE", 1000)
+	orders := e.seedOrders(t, pid, 50, 1, time.Now().Add(-time.Millisecond))
+	onHand0, reserved0 := e.stockLevel(t, pid)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if _, err := e.svc.ExpireOnce(context.Background()); err != nil {
+			t.Errorf("putaran %d job: %v", round, err)
+		}
+	}()
+	for i, o := range orders {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := e.svc.ExpireOnce(context.Background()); err != nil {
-				t.Errorf("putaran %d job: %v", round, err)
+			rec := e.send(t, event{EventID: o.Ref + "-evt", ProviderRef: o.Ref, Status: "PAID", Amount: 1000, Currency: "IDR"})
+			if rec.Code != http.StatusOK {
+				t.Errorf("putaran %d webhook %d: %d %s", round, i, rec.Code, rec.Body.String())
 			}
 		}()
-		for i, o := range orders {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				rec := e.send(t, event{EventID: o.Ref + "-evt", ProviderRef: o.Ref, Status: "PAID", Amount: 1000, Currency: "IDR"})
-				if rec.Code != http.StatusOK {
-					t.Errorf("putaran %d webhook %d: %d %s", round, i, rec.Code, rec.Body.String())
-				}
-			}()
-		}
-		wg.Wait()
-		// Sisa order yang dilewati job (SKIP LOCKED saat webhook memegang kuncinya) sudah PAID; putaran berikutnya 0.
-		if _, err := e.svc.ExpireOnce(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		paid := e.count(t, `SELECT count(*) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.status = 'PAID' AND p.status = 'PAID'`)
-		late := e.count(t, `SELECT count(*) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.status = 'EXPIRED' AND p.status = 'PAID_LATE'`)
-		if paid+late != 50 {
-			t.Fatalf("putaran %d: PAID %d + PAID_LATE %d ≠ 50", round, paid, late)
-		}
-		onHand, reserved := e.stockLevel(t, pid)
-		if onHand != onHand0-paid || reserved != reserved0-50 {
-			t.Fatalf("putaran %d: stok (%d,%d) → (%d,%d), paid %d", round, onHand0, reserved0, onHand, reserved, paid)
-		}
+	}
+	wg.Wait()
+	// Sisa order yang dilewati job (SKIP LOCKED saat webhook memegang kuncinya) sudah PAID; putaran berikutnya 0.
+	if _, err := e.svc.ExpireOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	paid := e.count(t, `SELECT count(*) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.status = 'PAID' AND p.status = 'PAID'`)
+	late := e.count(t, `SELECT count(*) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.status = 'EXPIRED' AND p.status = 'PAID_LATE'`)
+	if paid+late != 50 {
+		t.Fatalf("putaran %d: PAID %d + PAID_LATE %d ≠ 50", round, paid, late)
+	}
+	onHand, reserved := e.stockLevel(t, pid)
+	if onHand != onHand0-paid || reserved != reserved0-50 {
+		t.Fatalf("putaran %d: stok (%d,%d) → (%d,%d), paid %d", round, onHand0, reserved0, onHand, reserved, paid)
 	}
 }
 
@@ -216,5 +222,50 @@ func TestExpiryProcessesAllBatches(t *testing.T) {
 	stats, err := e.svc.ExpireOnce(context.Background())
 	if err != nil || stats.Expired != 250 {
 		t.Fatalf("ExpireOnce = %+v, %v", stats, err)
+	}
+}
+
+// ADR 0003: order yang sedang dipegang webhook/mulai bayar dilewati (SKIP LOCKED), bukan ditunggu; order lain tetap
+// dikedaluwarsakan dan putaran tidak gagal karena lock_timeout.
+func TestExpirySkipsLockedOrders(t *testing.T) {
+	e := newEnv(t)
+	pid := e.product(t, "EXP", 100)
+	orders := e.seedOrders(t, pid, 2, 1, time.Now().Add(-time.Minute))
+	ctx := context.Background()
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM orders WHERE id = $1 FOR NO KEY UPDATE", orders[0].OrderID); err != nil { // seperti webhook
+		t.Fatal(err)
+	}
+	began := time.Now()
+	stats, err := e.svc.ExpireOnce(ctx)
+	if err != nil || stats.Expired != 1 {
+		t.Fatalf("ExpireOnce = %+v, %v (order terkunci harus dilewati)", stats, err)
+	}
+	if d := time.Since(began); d > 400*time.Millisecond {
+		t.Fatalf("job menunggu kunci %v", d)
+	}
+	if n := e.count(t, "SELECT count(*) FROM orders WHERE id = $1 AND status = 'EXPIRED'", orders[1].OrderID); n != 1 {
+		t.Fatal("order yang tidak terkunci tidak dikedaluwarsakan")
+	}
+}
+
+// Hanya pembayaran PENDING yang menjadi EXPIRED; pembayaran final (mis. FAILED) milik order yang kedaluwarsa tetap.
+func TestExpiryKeepsFinalPayments(t *testing.T) {
+	e := newEnv(t)
+	pid := e.product(t, "EXP", 100)
+	o := e.seedOrders(t, pid, 1, 1, time.Now().Add(-time.Minute))[0]
+	if _, err := e.pool.Exec(context.Background(), "UPDATE payments SET status = 'FAILED' WHERE provider_ref = $1", o.Ref); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.ExpireOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(t, `SELECT count(*) FROM orders o JOIN payments p ON p.order_id = o.id
+		WHERE o.id = $1 AND o.status = 'EXPIRED' AND p.status = 'FAILED'`, o.OrderID); n != 1 {
+		t.Fatal("pembayaran FAILED ikut diubah atau order tidak EXPIRED")
 	}
 }

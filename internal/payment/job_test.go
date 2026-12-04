@@ -68,13 +68,15 @@ func TestJobSurvivesErrors(t *testing.T) {
 	var buf bytes.Buffer
 	log, _ := logging.New(&buf, "info", "pilot-order", "test", "test")
 	ctx, cancel := context.WithCancel(logging.WithLogger(context.Background(), log))
-	defer cancel()
 	j := payment.NewJob(f, 5*time.Millisecond, prometheus.NewRegistry())
-	go j.Run(ctx)
+	done := make(chan struct{})
+	go func() { j.Run(ctx); close(done) }()
 	deadline := time.Now().Add(2 * time.Second)
 	for f.calls.Load() < 3 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
+	cancel()
+	<-done // buf hanya dibaca setelah job berhenti menulis (data race di -race)
 	if f.calls.Load() < 3 || !strings.Contains(buf.String(), `"msg":"expiry job failed"`) {
 		t.Fatalf("calls %d, log %s", f.calls.Load(), buf.String())
 	}
