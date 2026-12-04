@@ -6,7 +6,7 @@ out=build/ai-review; mkdir -p "$out"
 
 gh pr view "$PR" --json number,title,body,author,baseRefName,headRefName,headRefOid,isDraft > "$out/pr.json"
 head_sha=$(jq -r .headRefOid "$out/pr.json"); base=$(jq -r .baseRefName "$out/pr.json")
-git fetch -q origin "$base" "$head_sha"
+git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" "$head_sha"  # base eksplisit, tidak basi
 git checkout -q "$head_sha"
 
 jq -r '"# PR #\(.number): \(.title)\nPenulis: \(.author.login) · \(.headRefName) → \(.baseRefName)\n\n\(.body // "")"' "$out/pr.json" > "$out/mr.md"
