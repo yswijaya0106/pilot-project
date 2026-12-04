@@ -16,6 +16,7 @@ import (
 // Checkouter adalah bagian Service yang dibutuhkan handler.
 type Checkouter interface {
 	Checkout(ctx context.Context, cartID, token, key string, in CheckoutInput) (Result, error)
+	Get(ctx context.Context, orderID, token string) (Detail, error)
 }
 
 // Handler melayani endpoint checkout (contracts/cart-order.yaml).
@@ -37,6 +38,41 @@ func NewHandler(svc Checkouter, reg prometheus.Registerer) *Handler {
 // Register memasang route checkout ke mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/carts/{id}/checkout", h.checkout)
+	mux.HandleFunc("GET /v1/orders/{id}", h.get)
+}
+
+func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
+	// Respons memuat data pribadi: jangan disimpan cache browser/proxy. Dipasang untuk semua status agar header
+	// 200 dan 404 seragam (review keamanan T4, temuan 1).
+	w.Header().Set("Cache-Control", "no-store")
+	id := r.PathValue("id")
+	if !ids.Valid(id) {
+		httpx.WriteError(w, r, invalid("id"))
+		return
+	}
+	notFound := apperr.New(apperr.OrderNotFound, "order tidak ditemukan")
+	token, ok := httpx.BearerToken(r)
+	if !ok {
+		httpx.WriteError(w, r, notFound)
+		return
+	}
+	d, err := h.svc.Get(r.Context(), id, token)
+	if errors.Is(err, ErrOrderNotFound) {
+		httpx.WriteError(w, r, notFound)
+		return
+	}
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	body, err := DetailJSON(d)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 func (h *Handler) checkout(w http.ResponseWriter, r *http.Request) {

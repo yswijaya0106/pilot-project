@@ -23,6 +23,11 @@ func (f *fakeCheckout) Checkout(context.Context, string, string, string, Checkou
 	return Result{Body: []byte(`{}`)}, nil
 }
 
+func (f *fakeCheckout) Get(context.Context, string, string) (Detail, error) {
+	f.calls++
+	return Detail{}, ErrOrderNotFound
+}
+
 func post(t *testing.T, svc Checkouter, key, auth, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -113,5 +118,33 @@ func TestClassifyMapsEveryDomainError(t *testing.T) {
 	}
 	if (&OutOfStockError{Shortages: make([]Shortage, 2)}).Error() == "" {
 		t.Error("OutOfStockError.Error kosong")
+	}
+}
+
+func TestGetOrderRejectsBeforeService(t *testing.T) {
+	cases := map[string]struct {
+		target, auth string
+		status       int
+		code         string
+	}{
+		"id bukan UUID": {"/v1/orders/abc", goodAuth, 400, "VALIDATION_ERROR"},
+		"tanpa token":   {"/v1/orders/" + testCartID, "", 404, "ORDER_NOT_FOUND"},
+		"skema Basic":   {"/v1/orders/" + testCartID, "Basic x", 404, "ORDER_NOT_FOUND"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			svc := &fakeCheckout{}
+			mux := http.NewServeMux()
+			NewHandler(svc, prometheus.NewRegistry()).Register(mux)
+			req := httptest.NewRequest(http.MethodGet, c.target, nil)
+			if c.auth != "" {
+				req.Header.Set("Authorization", c.auth)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != c.status || parse(t, rec).Error.Code != c.code || svc.calls != 0 {
+				t.Fatalf("%d %s (service dipanggil %d kali)", rec.Code, rec.Body.String(), svc.calls)
+			}
+		})
 	}
 }

@@ -129,6 +129,10 @@ paths:
       responses:
         "200":
           description: Order beserta data pelanggan
+          headers:
+            Cache-Control:
+              description: Selalu `no-store` (juga pada 404) karena respons memuat data pribadi
+              schema: { type: string, enum: [no-store] }
           content:
             application/json:
               schema:

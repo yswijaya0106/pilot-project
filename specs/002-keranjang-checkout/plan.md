@@ -147,7 +147,7 @@ Status akhir: `PAID`, `EXPIRED`, `CANCELLED`. Setiap transisi = satu baris riway
 | Harga & total | **T**: klien mengirim harga sendiri | Harga selalu dari DB saat checkout (snapshot); body checkout tidak memuat harga | AC-002-6; contract (body tanpa harga) |
 | Stok | **T**/**D**: oversell lewat race; deadlock | Row lock berurutan dalam transaksi (ADR 0002); keranjang dikunci `FOR NO KEY UPDATE` (kompatibel dengan kunci FK idempotency); `lock_timeout` 500 ms → 503 aman diulang | AC-002-8, test produk beririsan, test keranjang sama + key berbeda, test tunggu kunci → 503 |
 | Riwayat status | **R**: status diubah tanpa jejak | Append-only via trigger; `trace_id` di log | AC-002-13 |
-| Data pribadi pelanggan | **I**: bocor lewat log, pesan error, atau IDOR | Tidak di log (test pemindai log); `Customer` dan `CheckoutInput` tersensor lewat `String`/`LogValue`; karakter format tak terlihat (Cf) ditolak; error validasi menyebut field, bukan nilai; order hanya untuk pemegang token; retensi 2 tahun | AC-002-11, -12, -14 |
+| Data pribadi pelanggan | **I**: bocor lewat log, pesan error, atau IDOR | Tidak di log (test pemindai log); `Customer` dan `CheckoutInput` tersensor lewat `String`/`LogValue`; `GET /v1/orders/{id}` memakai `Cache-Control: no-store` (cache browser/proxy); karakter format tak terlihat (Cf) ditolak; error validasi menyebut field, bukan nilai; order hanya untuk pemegang token; retensi 2 tahun | AC-002-11, -12, -14 |
 | Data pribadi at-rest | **I**: dump database | **Risiko diterima** untuk pilot: tanpa enkripsi kolom; di lingkungan nyata wajib enkripsi penyimpanan + akses DB terbatas | Catatan di runbook |
 | Endpoint publik | **D**: spam keranjang/checkout, body besar | Body ≤ 16 KB; batas item; `statement_timeout`; rate limit **belum** (risiko diterima, dicatat untuk lingkungan nyata) | Unit batas body |
 | Pool koneksi | **D**: checkout ke produk laris memegang koneksi sampai 500 ms; 10 checkout bersamaan menghabiskan pool sehingga katalog, keranjang, dan `/readyz` ikut timeout | **Risiko diterima** untuk pilot (review keamanan T3, saran 3); di lingkungan nyata: batasi checkout bersamaan per instance di bawah `MaxConns` atau pisahkan koneksi readiness | Load test T5 memantau `/readyz` |
@@ -157,7 +157,7 @@ Status akhir: `PAID`, `EXPIRED`, `CANCELLED`. Setiap transisi = satu baris riway
 ## Klasifikasi data
 | Data | Kategori | Disimpan di | Log/telemetri? | Retensi |
 |---|---|---|---|---|
-| Nama, email, telepon, alamat pelanggan | Data pribadi | `orders` | **Tidak** | 2 tahun setelah order selesai, lalu anonim |
+| Nama, email, telepon, alamat pelanggan | Data pribadi | `orders` | **Tidak** (hanya ukuran respons `http.response.body.size` di access log, sebagai metadata) | 2 tahun setelah order selesai, lalu anonim |
 | Token keranjang | Rahasia | Hanya hash di `carts.token_hash` | Tidak | Selama keranjang/order ada |
 | ID keranjang, ID order, jumlah item, total | Internal | `carts`, `orders` | Ya (`order_id`, `cart_id`, total) | Mengikuti order |
 | Isi keranjang | Internal | `cart_items` | Tidak | 30 hari bila tidak di-checkout |
