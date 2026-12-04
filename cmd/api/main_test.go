@@ -80,6 +80,9 @@ func TestRun_ServesAndShutsDownGracefully(t *testing.T) {
 	if code := get(t, client, "http://"+addr+"/readyz"); code != http.StatusOK {
 		t.Fatalf("GET /readyz = %d, want 200", code)
 	}
+	if code := get(t, client, "http://"+addr+"/v1/products"); code != http.StatusOK {
+		t.Fatalf("GET /v1/products = %d, want 200 (rute katalog terpasang)", code)
+	}
 	client.CloseIdleConnections()
 
 	cancel()

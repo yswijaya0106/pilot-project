@@ -84,7 +84,7 @@ components:
           required: [amount, currency]
           additionalProperties: false
           properties:
-            amount: { type: integer, minimum: 0, description: Rupiah, bilangan bulat }
+            amount: { type: integer, minimum: 0, description: "Rupiah, bilangan bulat" }
             currency: { type: string, enum: [IDR] }
         available_stock: { type: integer, minimum: 0 }
     Error:
