@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,11 +22,10 @@ type Options struct {
 }
 
 const (
-	maxConnsLimit   = 50
-	minConns        = 2
-	connectTimeout  = 2 * time.Second
-	statementTimout = "1000" // milidetik; query lambat dihentikan server (plan 001)
-	readyTimeout    = time.Second
+	maxConnsLimit  = 50
+	minConns       = 2
+	connectTimeout = 2 * time.Second
+	readyTimeout   = time.Second
 )
 
 // Open membuat satu pool per proses dengan timeout dan batas koneksi. Pool belum tentu sudah terhubung;
@@ -47,13 +47,23 @@ func Open(ctx context.Context, opt Options) (*pgxpool.Pool, error) {
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.HealthCheckPeriod = 30 * time.Second
 	cfg.ConnConfig.ConnectTimeout = connectTimeout
-	cfg.ConnConfig.RuntimeParams["statement_timeout"] = statementTimout
-	cfg.ConnConfig.RuntimeParams["application_name"] = "pilot-order"
+	ApplyRuntimeParams(cfg)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("buat pool: %w", err)
 	}
 	return pool, nil
+}
+
+// StatementTimeoutMS menghentikan query lambat di server (plan 001). lock_timeout transaksi harus lebih kecil
+// dari nilai ini agar menunggu kunci menghasilkan 55P03 (dipetakan ke 503), bukan pembatalan statement.
+const StatementTimeoutMS = 1000
+
+// ApplyRuntimeParams memasang parameter sesi yang sama untuk pool produksi dan pool uji (dbtest),
+// supaya perilaku timeout di test sama dengan produksi.
+func ApplyRuntimeParams(cfg *pgxpool.Config) {
+	cfg.ConnConfig.RuntimeParams["statement_timeout"] = strconv.Itoa(StatementTimeoutMS)
+	cfg.ConnConfig.RuntimeParams["application_name"] = "pilot-order"
 }
 
 // Pinger adalah bagian pool yang dibutuhkan readiness.
