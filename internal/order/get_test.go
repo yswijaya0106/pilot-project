@@ -48,6 +48,9 @@ func TestTC002_27_GetOrderWithToken(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("GET order: %d %s", rec.Code, rec.Body.String())
 	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store (respons memuat data pribadi)", cc)
+	}
 	if got.ID != o.ID || got.Status != "PENDING_PAYMENT" || got.Total.Amount != 300000 || len(got.Items) != 1 ||
 		!got.ExpiresAt.Equal(o.ExpiresAt) {
 		t.Fatalf("order = %+v", got.orderJSON)
@@ -70,6 +73,9 @@ func TestTC002_28_GetOrderUniformNotFound(t *testing.T) {
 		rec := e.do(http.MethodGet, "/v1/orders/"+c.id, c.token, "", "")
 		if rec.Code != http.StatusNotFound || errCode(rec) != "ORDER_NOT_FOUND" {
 			t.Fatalf("%+v: %d %s", c, rec.Code, rec.Body.String())
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("%+v: Cache-Control = %q, want no-store (header 404 seragam dengan 200)", c, cc)
 		}
 		bodies = append(bodies, rec.Body.String())
 	}
@@ -106,12 +112,18 @@ func TestTC002_24_NoPersonalDataInLogs(t *testing.T) {
 	e.checkout(ok, "checkout-0001", strings.Replace(body, "Jl. Contoh No. 1", "Jl. Contoh No. 9", 1)) // 422
 	e.checkout(short, "checkout-0002", body)                                                          // stok kurang
 	e.checkout(short, "checkout-0003", strings.Replace(body, "budi.uji@example.test", "Budi Uji <budi.uji@example.test>", 1))
-	e.do(http.MethodGet, "/v1/orders/"+o.ID, ok.Token, "", "")
-	e.do(http.MethodGet, "/v1/orders/"+o.ID, short.Token, "", "")
+	if rec := e.do(http.MethodGet, "/v1/orders/"+o.ID, ok.Token, "", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Budi Uji") {
+		t.Fatalf("GET order pemegang token tidak sukses; jalur data pribadi tidak teruji: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := e.do(http.MethodGet, "/v1/orders/"+o.ID, short.Token, "", ""); rec.Code != http.StatusNotFound || errCode(rec) != "ORDER_NOT_FOUND" {
+		t.Fatalf("GET order token lain: %d %s", rec.Code, rec.Body.String())
+	}
 	slog.New(slog.NewJSONHandler(&logs, nil)).Info("checkout input", "input", order.CheckoutInput{ShippingAddress: "Jl. Contoh No. 1, Jakarta"})
 
 	out := logs.String()
-	if !strings.Contains(out, `"msg":"order created"`) || strings.Count(out, `"msg":"http request"`) < 9 {
+	// 11 request: 2 keranjang × (buat + isi), 5 checkout, 2 GET order; 2 di antaranya rute GET order.
+	if !strings.Contains(out, `"msg":"order created"`) || strings.Count(out, `"msg":"http request"`) != 11 ||
+		strings.Count(out, `"http.route":"/v1/orders/{id}"`) != 2 {
 		t.Fatalf("log tidak lengkap; pemindaian tidak bermakna: %s", out)
 	}
 	for _, secret := range []string{"Budi", "example.test", "6281200000001", "Contoh", ok.Token, short.Token} {
