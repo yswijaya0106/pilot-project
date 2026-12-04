@@ -51,7 +51,7 @@ Dua modul baru: `internal/cart` (keranjang tamu + token) dan `internal/order` (c
 |---|---|
 | Volume & pertumbuhan data/trafik | 50.000 order/bulan; 50 checkout/detik puncak; keranjang terbengkalai dihapus setelah 30 hari (job di fitur 003) |
 | Query baru + index (EXPLAIN untuk tabel besar) | `cart_items` PK `(cart_id, product_id)`; `orders` UNIQUE `cart_id`; `order_items` PK `(order_id, product_id)`; `order_status_history` index `(order_id, id)`; `idempotency_keys` PK `(cart_id, key)`. Checkout: ±7 statement dalam 1 transaksi, insert order_items/riwayat lewat satu `INSERT … SELECT` (tanpa N+1). `EXPLAIN` lock stok dilampirkan di PR implementasi |
-| Pool DB & timeout (acquire/query) | Pool tetap 10; transaksi checkout target < 20 ms; `statement_timeout` 1 s; `lock_timeout` 2 s di transaksi checkout agar antrean lock tidak menggantung |
+| Pool DB & timeout (acquire/query) | Pool tetap 10; transaksi checkout target < 20 ms; `statement_timeout` 1 s; `lock_timeout` **500 ms** di transaksi checkout (harus < `statement_timeout`; semula 2 s, dikoreksi setelah review keamanan T3) |
 | Panggilan keluar: timeout, retry, circuit breaker | Tidak ada |
 | Cache: ukuran maks, TTL, invalidasi | Tidak ada |
 | Memori: streaming/paginasi, struktur berbatas | Body ≤ 16 KB; keranjang ≤ 20 item; respons idempotency tersimpan ≤ 16 KB |
@@ -145,11 +145,12 @@ Status akhir: `PAID`, `EXPIRED`, `CANCELLED`. Setiap transisi = satu baris riway
 |---|---|---|---|
 | Token keranjang | **S**: menebak/mencuri token untuk membaca order & data pribadi orang lain | 256-bit acak; hanya hash disimpan; banding waktu-konstan; 404 seragam; token tidak pernah di log (header `Authorization` tidak dicatat, redaksi L7) | AC-002-2, -12, -14; unit token |
 | Harga & total | **T**: klien mengirim harga sendiri | Harga selalu dari DB saat checkout (snapshot); body checkout tidak memuat harga | AC-002-6; contract (body tanpa harga) |
-| Stok | **T**/**D**: oversell lewat race; deadlock | Row lock berurutan dalam transaksi (ADR 0002); `lock_timeout` 2 s | AC-002-8, test produk beririsan |
+| Stok | **T**/**D**: oversell lewat race; deadlock | Row lock berurutan dalam transaksi (ADR 0002); keranjang dikunci `FOR NO KEY UPDATE` (kompatibel dengan kunci FK idempotency); `lock_timeout` 500 ms → 503 aman diulang | AC-002-8, test produk beririsan, test keranjang sama + key berbeda, test tunggu kunci → 503 |
 | Riwayat status | **R**: status diubah tanpa jejak | Append-only via trigger; `trace_id` di log | AC-002-13 |
-| Data pribadi pelanggan | **I**: bocor lewat log, pesan error, atau IDOR | Tidak di log (test pemindai log); error validasi menyebut field, bukan nilai; order hanya untuk pemegang token; retensi 2 tahun | AC-002-11, -12, -14 |
+| Data pribadi pelanggan | **I**: bocor lewat log, pesan error, atau IDOR | Tidak di log (test pemindai log); `Customer` dan `CheckoutInput` tersensor lewat `String`/`LogValue`; karakter format tak terlihat (Cf) ditolak; error validasi menyebut field, bukan nilai; order hanya untuk pemegang token; retensi 2 tahun | AC-002-11, -12, -14 |
 | Data pribadi at-rest | **I**: dump database | **Risiko diterima** untuk pilot: tanpa enkripsi kolom; di lingkungan nyata wajib enkripsi penyimpanan + akses DB terbatas | Catatan di runbook |
 | Endpoint publik | **D**: spam keranjang/checkout, body besar | Body ≤ 16 KB; batas item; `statement_timeout`; rate limit **belum** (risiko diterima, dicatat untuk lingkungan nyata) | Unit batas body |
+| Pool koneksi | **D**: checkout ke produk laris memegang koneksi sampai 500 ms; 10 checkout bersamaan menghabiskan pool sehingga katalog, keranjang, dan `/readyz` ikut timeout | **Risiko diterima** untuk pilot (review keamanan T3, saran 3); di lingkungan nyata: batasi checkout bersamaan per instance di bawah `MaxConns` atau pisahkan koneksi readiness | Load test T5 memantau `/readyz` |
 | Idempotency key | **I**/**T**: memakai key milik klien lain | Key dicakup per keranjang; replay hanya untuk pemegang token yang sama | AC-002-9 |
 | Hak akses | **E**: tidak ada endpoint admin di fitur ini | — | — |
 

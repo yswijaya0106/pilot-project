@@ -35,11 +35,11 @@ type CheckoutInput struct {
 	ShippingAddress string   `json:"shipping_address"`
 }
 
-// String dan LogValue untuk CheckoutInput: stub (diganti di commit perbaikan).
-func (in CheckoutInput) String() string { return in.ShippingAddress }
+// String memastikan CheckoutInput (nama, email, telepon, alamat) tidak tercetak lewat fmt (standar 1.3 L7).
+func (CheckoutInput) String() string { return redacted }
 
-// LogValue dipakai slog saat CheckoutInput dicatat.
-func (in CheckoutInput) LogValue() slog.Value { return slog.StringValue(in.ShippingAddress) }
+// LogValue memastikan CheckoutInput tidak tercetak lewat slog (standar 1.3 L7).
+func (CheckoutInput) LogValue() slog.Value { return slog.StringValue(redacted) }
 
 // Item adalah item order dengan harga snapshot.
 type Item struct {

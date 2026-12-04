@@ -57,7 +57,8 @@ func (s *Service) Checkout(ctx context.Context, cartID, token, key string, in Ch
 	}
 	var res Result
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '2s'"); err != nil {
+		// lock_timeout < statement_timeout (db.StatementTimeoutMS) agar menunggu kunci menghasilkan 55P03 → 503.
+		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '500ms'"); err != nil {
 			return fmt.Errorf("lock_timeout: %w", err)
 		}
 		replay, err := claimKey(ctx, tx, cartID, key, RequestHash(in))
@@ -108,8 +109,11 @@ func claimKey(ctx context.Context, tx pgx.Tx, cartID, key string, hash []byte) (
 }
 
 func placeOrder(ctx context.Context, tx pgx.Tx, cartID, key string, in CheckoutInput) (Result, error) {
+	// FOR NO KEY UPDATE (bukan FOR UPDATE): kompatibel dengan FOR KEY SHARE yang diambil pemeriksaan FK saat
+	// transaksi lain meng-INSERT idempotency_keys untuk keranjang yang sama. FOR UPDATE di sini menyebabkan
+	// deadlock pada dua checkout bersamaan dengan key berbeda (review keamanan T3, temuan 1).
 	var status string
-	if err := tx.QueryRow(ctx, "SELECT status FROM carts WHERE id = $1::uuid FOR UPDATE", cartID).Scan(&status); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT status FROM carts WHERE id = $1::uuid FOR NO KEY UPDATE", cartID).Scan(&status); err != nil {
 		return Result{}, fmt.Errorf("kunci keranjang: %w", err)
 	}
 	if status != cart.StatusOpen {
@@ -239,10 +243,11 @@ func insertOrder(ctx context.Context, tx pgx.Tx, cartID string, lines []cartLine
 	return o, nil
 }
 
-// mapDBError mengubah lock_timeout (55P03) dan deadlock (40P01) menjadi ErrLockTimeout (503, aman diulang).
+// mapDBError mengubah lock_timeout (55P03), deadlock (40P01), dan statement_timeout (57014) menjadi
+// ErrLockTimeout (503, aman diulang dengan key yang sama).
 func mapDBError(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && (pgErr.Code == "55P03" || pgErr.Code == "40P01") {
+	if errors.As(err, &pgErr) && (pgErr.Code == "55P03" || pgErr.Code == "40P01" || pgErr.Code == "57014") {
 		return ErrLockTimeout
 	}
 	return err

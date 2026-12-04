@@ -17,3 +17,8 @@ Dalam satu transaksi: kunci baris `stock` semua produk keranjang dengan `SELECT 
 - Positif: tanpa oversell oleh desain; tanpa deadlock untuk produk beririsan; satu transaksi pendek tanpa panggilan eksternal (standar 1.2).
 - Negatif/utang: checkout pada produk yang sama diserialisasi; produk sangat laris menjadi titik antre. Diterima untuk skala pilot (asumsi S5).
 - Yang harus dipantau: p95 checkout dan waktu tunggu lock (`pg_stat_activity` wait_event `Lock`); dinilai ulang bila p95 > 500 ms di load test.
+
+## Catatan implementasi (2026-12-04, review keamanan T3)
+- **Semua penulis `stock` wajib mengunci berurutan menurut `product_id`**, termasuk job kedaluwarsa dan pembayaran di fitur 003. `UPDATE … WHERE product_id = ANY(…)` tanpa penguncian berurutan lebih dulu dapat menimbulkan deadlock lagi.
+- Keranjang dikunci dengan `FOR NO KEY UPDATE`, bukan `FOR UPDATE`: pemeriksaan FK saat INSERT `idempotency_keys` mengambil `FOR KEY SHARE` pada baris keranjang, dan `FOR UPDATE` bentrok dengannya (deadlock pada dua checkout bersamaan dengan key berbeda).
+- `lock_timeout` 500 ms, lebih kecil dari `statement_timeout` 1 s; keduanya (dan deadlock) dipetakan ke 503 `UNAVAILABLE`.

@@ -36,11 +36,14 @@ func Validate(in CheckoutInput) []string {
 	return bad
 }
 
-// validText: panjang dalam karakter (bukan byte) setelah trim, tanpa karakter kontrol.
+// validText: panjang dalam karakter (bukan byte) setelah trim, tanpa karakter kontrol (Cc) maupun karakter
+// format tak terlihat (Cf: zero-width, bidi override, BOM) yang bisa menipu tampilan di dashboard CS atau label.
 func validText(s string, minLen, maxLen int) bool {
 	n := utf8.RuneCountInString(strings.TrimSpace(s))
-	return n >= minLen && n <= maxLen && strings.IndexFunc(s, unicode.IsControl) < 0
+	return n >= minLen && n <= maxLen && strings.IndexFunc(s, invisible) < 0
 }
+
+func invisible(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
 
 // validEmail menerima alamat tunggal tanpa nama tampilan (mis. "a@b.c", bukan "A <a@b.c>").
 func validEmail(s string) bool {
