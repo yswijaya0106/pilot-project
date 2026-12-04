@@ -55,8 +55,13 @@ func TestTC002_27_GetOrderWithToken(t *testing.T) {
 		!got.ExpiresAt.Equal(o.ExpiresAt) {
 		t.Fatalf("order = %+v", got.orderJSON)
 	}
-	if got.Customer != (order.Customer{Name: "Budi Uji", Email: "budi.uji@example.test", Phone: "+6281200000001"}) ||
-		got.ShippingAddress != "Jl. Contoh No. 1, Jakarta" {
+	assertCustomer(t, got.Customer, got.ShippingAddress)
+}
+
+func assertCustomer(t *testing.T, c order.Customer, address string) {
+	t.Helper()
+	if c != (order.Customer{Name: "Budi Uji", Email: "budi.uji@example.test", Phone: "+6281200000001"}) ||
+		address != "Jl. Contoh No. 1, Jakarta" {
 		t.Fatal("data pelanggan tidak sesuai checkout")
 	}
 }
@@ -121,11 +126,7 @@ func TestTC002_24_NoPersonalDataInLogs(t *testing.T) {
 	slog.New(slog.NewJSONHandler(&logs, nil)).Info("checkout input", "input", order.CheckoutInput{ShippingAddress: "Jl. Contoh No. 1, Jakarta"})
 
 	out := logs.String()
-	// 11 request: 2 keranjang × (buat + isi), 5 checkout, 2 GET order; 2 di antaranya rute GET order.
-	if !strings.Contains(out, `"msg":"order created"`) || strings.Count(out, `"msg":"http request"`) != 11 ||
-		strings.Count(out, `"http.route":"/v1/orders/{id}"`) != 2 {
-		t.Fatalf("log tidak lengkap; pemindaian tidak bermakna: %s", out)
-	}
+	assertLogComplete(t, out)
 	for _, secret := range []string{"Budi", "example.test", "6281200000001", "Contoh", ok.Token, short.Token} {
 		if strings.Contains(out, secret) {
 			t.Fatalf("log memuat %q", secret)
@@ -181,5 +182,15 @@ func TestTC002_29_OrderResponsesMatchContract(t *testing.T) {
 		if err := openapi3filter.ValidateResponse(ctx, in); err != nil {
 			t.Errorf("%s %s (%d): tidak sesuai kontrak: %v", cl.method, cl.path, rec.Code, err)
 		}
+	}
+}
+
+// assertLogComplete memastikan semua jalur benar-benar tercatat, agar pemindaian data pribadi bermakna:
+// 11 request (2 keranjang × buat + isi, 5 checkout, 2 GET order), 2 di antaranya rute GET order.
+func assertLogComplete(t *testing.T, out string) {
+	t.Helper()
+	if !strings.Contains(out, `"msg":"order created"`) || strings.Count(out, `"msg":"http request"`) != 11 ||
+		strings.Count(out, `"http.route":"/v1/orders/{id}"`) != 2 {
+		t.Fatalf("log tidak lengkap; pemindaian tidak bermakna: %s", out)
 	}
 }

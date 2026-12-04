@@ -42,6 +42,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
+	// Respons memuat data pribadi: jangan disimpan cache browser/proxy. Dipasang untuk semua status agar header
+	// 200 dan 404 seragam (review keamanan T4, temuan 1).
+	w.Header().Set("Cache-Control", "no-store")
 	id := r.PathValue("id")
 	if !ids.Valid(id) {
 		httpx.WriteError(w, r, invalid("id"))
