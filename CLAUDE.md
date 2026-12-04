@@ -46,6 +46,7 @@ Dibuat di tugas walking skeleton fitur 001; sebelum itu belum ada kode.
 - Tugas non-trivial: jelajahi → buat rencana → tunggu persetujuan → kode → test → commit.
 - Tunjukkan output test sebagai bukti sebelum menyatakan selesai.
 - Satu tugas = satu branch `feat/NNN-...` = satu PR kecil.
+- PR selalu ke `main`, tidak bertumpuk di atas branch PR lain; mulai tugas berikutnya dari `main` setelah PR sebelumnya di-merge (pelajaran pilot F10).
 - Sinkronkan branch kerja dengan branch tujuan PR (`main`):
     - Belum di-push: `git fetch` lalu `git rebase origin/main`.
     - Sudah di-push: `git fetch` lalu `git merge origin/main`. Jangan rebase.
