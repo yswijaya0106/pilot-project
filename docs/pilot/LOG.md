@@ -20,6 +20,7 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB, diambil dari jam sistem (`d
 | 12 | 2026-12-04 | 09:43 | 09:49 | Merge PR #3 (dokumen 001 ke `main`) | PO | PR #3 di-merge | Waktu tunggu ±6 menit, termasuk klarifikasi bahwa agen tidak boleh merge (P6) | — |
 | 13 | 2026-12-04 | 09:44 | 09:47 | T1 walking skeleton (fase 5–6) | Agen (Opus) | 11 test merah (commit a3bcd03) → implementasi hijau (da195c7); 1 bug redaksi log ditemukan lewat test baru; 4 temuan golangci-lint + 1 kompleksitas diperbaiki | Test hijau (`-race`), lint 0 issue, coverage 85,5%; binary diuji: /healthz 200, SIGTERM exit 0 | tidak terukur |
 | 14 | 2026-12-04 | 09:50 | 09:50 | PR T1 dibuka ke `main` | Agen (Opus) | PR T1 | Menunggu review PO; T2 dimulai setelah T1 di-merge | — |
+| 15 | 2026-12-04 | 09:52 | 09:53 | G5 gagal di CI PR T1: govulncheck menemukan 6 kerentanan standard library Go 1.27.1 (mis. GO-2026-6859, GO-2026-6617) | CI + agen (Opus) | `go.mod` dinaikkan ke go 1.27.4 | govulncheck lokal: tidak ada kerentanan; test hijau. Bukti gerbang G5 bekerja sebelum merge | tidak terukur |
 
 ## Friksi standar
 
