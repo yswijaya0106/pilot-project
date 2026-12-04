@@ -53,8 +53,9 @@ Dibuat di tugas walking skeleton fitur 001; sebelum itu belum ada kode.
 - Keputusan gerbang (G1, plan, G2, G8, penyimpangan dari dokumen yang disetujui) ditanyakan langsung ke PO di sesi; jawabannya dicatat di PR/spec. Checkbox PR tidak dihitung (standar 3, v1.17).
 - Tingkat Besar: jalankan review subagent `reviewer`/`security` sebelum PR; setiap temuan diperbaiki dengan test reproduksi lebih dulu (standar G6, v1.17).
 - Setelah langkah selesai, catat langkah dan hasilnya di `docs/pilot/LOG.md`; waktu diambil dari timestamp git/GitHub, bukan ditulis dari ingatan (standar 9, v1.17).
+- Properti kritis (urutan kunci, idempotensi, otorisasi, timeout → 503, transisi uang/stok): PR memuat bukti uji mutasi (rusak implementasi sementara → test merah; catat mutasi dan test penangkapnya); test konkurensi membuktikan setiap cabang balapan benar-benar terjadi (standar 7.2, v1.18).
 
 ## Dilarang
-- Commit secret/credential; mengubah file di luar cakupan tugas
+- Commit secret/credential (secret uji: berentropi rendah atau dibangkitkan saat test, mis. `strings.Repeat("x", 40)`, bukan string yang menyerupai kunci; standar 8, v1.18); mengubah file di luar cakupan tugas
 - Merge ke main, deploy, atau mengakses lingkungan produksi
 - Menonaktifkan atau melewati test, kecuali karantina yang disetujui manusia dengan tiket, pemilik, dan tenggat
