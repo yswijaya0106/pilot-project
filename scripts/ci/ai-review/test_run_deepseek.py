@@ -113,8 +113,28 @@ class Isolation(unittest.TestCase):
         self.assertIn("4000", str(cm.exception))
 
     def test_output_budget_leaves_room_for_thinking(self):
-        # cpit-maps memakai 16000 untuk model yang sama; 4000 terbukti habis untuk penalaran (PR #27, run pertama).
-        self.assertGreaterEqual(rd.MAX_OUTPUT_TOKENS, 16000)
+        # PR #27: 4000 lalu 16000 token habis seluruhnya untuk penalaran (reasoning_tokens = max_tokens) pada effort
+        # bawaan "high". Dokumentasi DeepSeek: reasoning_effort none/low/high/max; bawaan max_tokens thinking 64K.
+        self.assertGreaterEqual(rd.MAX_OUTPUT_TOKENS, 32000)
+
+    def test_request_sets_reasoning_effort(self):
+        sent = {}
+
+        def fake_post(url, headers, body, timeout):
+            sent.update(json.loads(body))
+            return 200, json.dumps({"choices": [{"message": {"content": "ok"}}]})
+
+        rd.call_model("ctx", "sys", "m", FAKE_KEY, post=fake_post)
+        self.assertEqual(sent["reasoning_effort"], rd.DEFAULT_REASONING_EFFORT)
+        self.assertEqual(rd.DEFAULT_REASONING_EFFORT, "low")
+        rd.call_model("ctx", "sys", "m", FAKE_KEY, post=fake_post, effort="none")
+        self.assertEqual(sent["reasoning_effort"], "none")
+
+    def test_effort_from_env_is_validated(self):
+        self.assertEqual(rd.choose_effort({}), "low")
+        self.assertEqual(rd.choose_effort({"DEEPSEEK_REASONING_EFFORT": "high"}), "high")
+        with self.assertRaises(SystemExit):
+            rd.choose_effort({"DEEPSEEK_REASONING_EFFORT": "maksimal"})
 
     def test_empty_review_fails(self):
         def fake_post(url, headers, body, timeout):
