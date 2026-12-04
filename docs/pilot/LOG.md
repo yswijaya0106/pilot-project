@@ -40,6 +40,8 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB, diambil dari jam sistem (`d
 | 32 | 2026-12-04 | 11:25 | 11:25 | G2 fitur 002 | PO | 31 TC + 5 tugas disetujui (dijawab langsung di sesi) | Siap implementasi setelah PR #10 di-merge | — |
 | 33 | 2026-12-04 | 11:29 | 11:32 | Merge PR #10 (dokumen 002) | PO | PR #10 di-merge | Waktu tunggu ±3 menit setelah CI hijau | — |
 | 34 | 2026-12-04 | 11:32 | 13:15 | Fitur 002 T1: migrasi 0002, kode error, decoder JSON, token Bearer | Agen (Opus) | 5 test merah (cb9fd7d) → hijau; trigger append-only, constraint keranjang/order/idempotency; 1 test lama dibuat bergantung pada jumlah file migrasi | Lint 0 issue (setelah 2 temuan: kompleksitas, De Morgan), test hijau, 20× berulang, coverage 90,3%, govulncheck bersih | tidak terukur |
+| 35 | 2026-12-04 | 11:40 | 13:18 | Merge PR #11 (002 T1) | PO | PR #11 di-merge | Waktu tunggu ±1 jam 38 menit (jeda di luar sesi) | — |
+| 36 | 2026-12-04 | 13:19 | 13:23 | Fitur 002 T2: modul keranjang | Agen (Opus) | Refactor validasi UUID ke `internal/platform/ids` (rule of three, commit terpisah); 15 test merah (b1aee05) → hijau pada percobaan pertama; contract test endpoint keranjang; 1 test kegagalan store ditambahkan untuk cabang error | Lint 0 issue, test hijau (`-race`, 20× berulang), coverage 89,9%, govulncheck bersih; binary: token tidak muncul di log | tidak terukur |
 
 ## Friksi standar
 

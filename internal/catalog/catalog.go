@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/yswijaya0106/pilot-project/internal/platform/ids"
 )
 
 // Product adalah produk aktif beserta stok tersedia.
@@ -60,7 +62,7 @@ func DecodeCursor(s string) (Cursor, error) {
 		return Cursor{}, errBadCursor
 	}
 	var w cursorWire
-	if err := json.Unmarshal(raw, &w); err != nil || !ValidID(w.I) {
+	if err := json.Unmarshal(raw, &w); err != nil || !ids.Valid(w.I) {
 		return Cursor{}, errBadCursor
 	}
 	t, err := time.Parse(time.RFC3339Nano, w.T)
@@ -68,27 +70,6 @@ func DecodeCursor(s string) (Cursor, error) {
 		return Cursor{}, errBadCursor
 	}
 	return Cursor{CreatedAt: t, ID: w.I}, nil
-}
-
-// ValidID melaporkan apakah s adalah UUID kanonik (8-4-4-4-12 hex).
-func ValidID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for i := range len(s) {
-		if i == 8 || i == 13 || i == 18 || i == 23 {
-			if s[i] != '-' {
-				return false
-			}
-		} else if !isHexDigit(s[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func isHexDigit(c byte) bool {
-	return ('0' <= c && c <= '9') || ('a' <= c && c <= 'f') || ('A' <= c && c <= 'F')
 }
 
 // Store adalah akses data yang dibutuhkan handler. ListActive mengembalikan maksimal limit+1 produk:
