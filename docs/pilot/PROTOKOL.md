@@ -1,0 +1,33 @@
+# Protokol pengukuran pilot
+
+Pilot ini menjalankan **rollout tahap 1** standar (9.1): satu proyek, dry-run satu fitur Sedang dan satu fitur Besar,
+dengan pencatatan waktu, gerbang, dan friksi. Hasilnya menjadi masukan untuk log evaluasi standar (12.20).
+
+## Yang diukur
+
+| Metrik | Cara | Sumber standar |
+|---|---|---|
+| Waktu pengisian template per artefak (spec, plan, tasks, test-cases) | Jam mulai/selesai di LOG.md | 9 Beban template, 9.1 tahap 1 |
+| Waktu tunggu gerbang (G1, G2, approval PR) | Jam PR/komentar persetujuan | 9 Bottleneck gerbang |
+| Jumlah putaran revisi per artefak | Jumlah commit revisi setelah review | 9 Kualitas spec |
+| Rework PR agen | Temuan [BLOCKER]/[PERLU PERBAIKAN] dari reviewer manusia per PR | 9 Rework PR agen |
+| Akurasi agen review | Temuan dinilai valid/salah oleh manusia (kalibrasi 2 minggu) | 4.1 |
+| Token & biaya per tugas yang diterima | `/cost` di Claude Code atau admin console, dicatat per tugas | 9.1 |
+| Integritas test | Test dihapus/di-skip/dilonggarkan (harus 0) | 7.2 |
+| Mode kerja | Tanpa agen / interaktif / latar belakang per tugas, dan hasilnya | 4.5 |
+| Friksi standar | Aturan yang ambigu, bertentangan, atau terlalu berat | 9.1 lapis 1 |
+
+## Rencana fitur (dari docs/kickoff.md)
+
+| Fitur | Tingkat | Bagian standar yang diuji |
+|---|---|---|
+| 001 Katalog & stok | Sedang | Alur Sedang, 1.1, 1.2 (DB, paginasi), 1.3, test-first |
+| 002 Keranjang & checkout | Besar | LLD, threat model, transaksi + reservasi stok, idempotensi |
+| 003 Pembayaran (webhook simulasi) | Besar | Verifikasi tanda tangan, outbox, G5 profil Penuh |
+| 004 Klasifikasi keluhan pelanggan (LLM) | Besar | 1.4 A1–A10, eval di CI |
+| Perubahan Kecil (beberapa) | Kecil | Mode latar belakang 4.5 |
+
+## Aturan pencatatan
+- Setiap langkah selesai → satu baris di LOG.md (waktu WIB, pelaksana, model, hasil, friksi).
+- Angka token/biaya hanya dicatat dari sumber terukur; bila tidak tersedia, tulis "tidak terukur", jangan diperkirakan.
+- Keputusan pilot: lanjut / revisi / rombak sesuai kriteria 9.1.
