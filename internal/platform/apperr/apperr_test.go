@@ -20,6 +20,9 @@ func TestHTTPStatus(t *testing.T) {
 		OutOfStock:           http.StatusConflict,
 		RequestInProgress:    http.StatusConflict,
 		IdempotencyKeyReused: http.StatusUnprocessableEntity,
+		OrderNotPayable:      http.StatusConflict,
+		PaymentInProgress:    http.StatusConflict,
+		InvalidSignature:     http.StatusUnauthorized,
 	}
 	for code, want := range cases {
 		if got := HTTPStatus(code); got != want {

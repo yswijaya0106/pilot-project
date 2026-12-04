@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -51,5 +53,24 @@ func TestLoad_RejectsInvalidValues(t *testing.T) {
 				t.Fatalf("Load(%v) error = nil, want error", m)
 			}
 		})
+	}
+}
+
+// TC-003-26 (bagian konfigurasi): rahasia webhook dibaca, yang terlalu pendek ditolak, dan tidak pernah tercetak.
+func TestLoad_WebhookSecret(t *testing.T) {
+	secret := strings.Repeat("s", 32)
+	cfg, err := Load(env(map[string]string{"FAKEPAY_WEBHOOK_SECRET": secret}))
+	if err != nil || cfg.WebhookSecret != secret {
+		t.Fatalf("Load = %+v, %v", cfg.WebhookSecret == secret, err)
+	}
+	_, err = Load(env(map[string]string{"FAKEPAY_WEBHOOK_SECRET": "pendek-sekali"}))
+	if err == nil {
+		t.Fatal("rahasia < 32 byte diterima")
+	}
+	if strings.Contains(err.Error(), "pendek-sekali") {
+		t.Fatalf("pesan error memuat rahasia: %v", err)
+	}
+	if s := fmt.Sprintf("%v %+v", cfg, cfg); strings.Contains(s, secret) {
+		t.Fatalf("Config tercetak beserta rahasia: %s", s)
 	}
 }

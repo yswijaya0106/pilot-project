@@ -69,3 +69,10 @@ func (e *Error) WithDetails(key string, v any) *Error {
 	e.Details[key] = v
 	return e
 }
+
+// Kode error fitur 003 (contracts/payment.yaml). Status HTTP diisi di commit implementasi T1.
+const (
+	OrderNotPayable   Code = "ORDER_NOT_PAYABLE"
+	PaymentInProgress Code = "PAYMENT_IN_PROGRESS"
+	InvalidSignature  Code = "INVALID_SIGNATURE"
+)

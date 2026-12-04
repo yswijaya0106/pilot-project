@@ -16,6 +16,7 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	DatabaseURL     string // divalidasi saat pool dibuat (db.Open)
 	DBMaxConns      int32
+	WebhookSecret   string // FAKEPAY_WEBHOOK_SECRET; tidak pernah dicetak (lihat String)
 }
 
 var (
