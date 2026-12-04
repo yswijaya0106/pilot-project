@@ -72,6 +72,9 @@ func TestRun_ServesAndShutsDownGracefully(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("shutdown melebihi 5 detik")
 	}
+	if !bytes.Contains(logs.Bytes(), []byte(`"msg":"http request"`)) || !bytes.Contains(logs.Bytes(), []byte(`"http.route":"/healthz"`)) {
+		t.Errorf("access log /healthz tidak ditemukan: %s", logs.String())
+	}
 	if !bytes.Contains(logs.Bytes(), []byte(`"msg":"server stopped"`)) {
 		t.Errorf("log shutdown tidak ditemukan: %s", logs.String())
 	}

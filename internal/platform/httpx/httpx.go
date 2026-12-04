@@ -3,25 +3,12 @@
 package httpx
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
-
-// Trace menyimpan identitas trace W3C sebuah request.
-type Trace struct {
-	TraceID string
-	SpanID  string
-}
-
-// ParseTraceparent mem-parsing header W3C `traceparent`. ok=false bila header kosong atau tidak valid.
-func ParseTraceparent(h string) (traceID, parentID string, ok bool) { return "", "", false }
-
-// TraceFrom mengambil Trace dari context.
-func TraceFrom(ctx context.Context) Trace { return Trace{} }
 
 // Options mengatur rantai middleware.
 type Options struct {
@@ -31,11 +18,11 @@ type Options struct {
 }
 
 // Chain membungkus handler dengan trace → access log + metrik → recover → timeout.
-func Chain(h http.Handler, opt Options) http.Handler { return h }
-
-// WriteJSON menulis v sebagai JSON dengan status yang diberikan.
-func WriteJSON(w http.ResponseWriter, status int, v any) {}
-
-// WriteError menulis error sebagai `{"error":{"code","message"}}`. Error selain *apperr.Error menjadi INTERNAL
-// dan dicatat sekali di sini (standar 1.3 L6); detailnya tidak dikirim ke klien.
-func WriteError(w http.ResponseWriter, r *http.Request, err error) {}
+// Urutan ini membuat access log mencatat status 500 dari panic dan semua log membawa trace_id.
+func Chain(h http.Handler, opt Options) http.Handler {
+	h = captureRoute(h)
+	h = withTimeout(h, opt.Timeout)
+	h = withRecover(h)
+	h = withAccessLog(h, newMetrics(opt.Registry))
+	return withTrace(h, opt.Logger)
+}

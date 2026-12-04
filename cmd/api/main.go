@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -13,20 +14,37 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+
 	"github.com/yswijaya0106/pilot-project/internal/platform/config"
+	"github.com/yswijaya0106/pilot-project/internal/platform/httpx"
 	"github.com/yswijaya0106/pilot-project/internal/platform/logging"
 )
+
+// requestTimeout membatasi setiap request (plan 001: timeout 2 s).
+const requestTimeout = 2 * time.Second
 
 // version diisi lewat -ldflags saat build.
 var version = "dev"
 
-func newRouter() http.Handler {
+func newRouter() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"status":"ok"}`)
 	})
 	return mux
+}
+
+// newHandler memasang route dan rangkaian middleware (trace, access log, metrik, recover, timeout).
+func newHandler(log *slog.Logger) http.Handler {
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	mux := newRouter()
+	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	return httpx.Chain(mux, httpx.Options{Logger: log, Timeout: requestTimeout, Registry: reg})
 }
 
 // run menjalankan server sampai ctx dibatalkan. ready (boleh nil) menerima alamat yang didengarkan.
@@ -46,7 +64,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 		return fmt.Errorf("listen %s: %w", cfg.HTTPAddr, err)
 	}
 	srv := &http.Server{
-		Handler:           newRouter(),
+		Handler:           newHandler(log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
