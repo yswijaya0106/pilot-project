@@ -1,6 +1,6 @@
 # Plan 002 — Keranjang & checkout
 
-Status: **menunggu review tech lead.** G1 spec 002 disetujui 2026-12-04.
+Status: **disetujui tech lead 2026-12-04 11:24 WIB** (dijawab langsung di sesi): ADR 0002, risiko diterima (tanpa enkripsi kolom dan tanpa rate limit untuk pilot), `lock_timeout` 2 s, respons idempotency di tabel yang sama, respons checkout tanpa data pelanggan.
 
 ## Ringkasan pendekatan
 Dua modul baru: `internal/cart` (keranjang tamu + token) dan `internal/order` (checkout, order, riwayat status). Checkout adalah satu transaksi PostgreSQL yang (1) mencatat idempotency key, (2) mengunci keranjang, (3) mengunci baris stok berurutan dan memesan stok (ADR 0002), (4) membuat order dengan harga snapshot + riwayat status, (5) menandai keranjang `CHECKED_OUT` dan menyimpan respons untuk idempotency. Lapisan service diperkenalkan di `order` karena kini ada orkestrasi transaksi lintas tabel (ditunda dari plan 001).

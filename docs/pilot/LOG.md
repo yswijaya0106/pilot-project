@@ -35,6 +35,8 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB, diambil dari jam sistem (`d
 | 27 | 2026-12-04 | 11:17 | 11:18 | Fase 1–2: spec 002 (tingkat Besar) | Agen (Opus) | spec.md: 9 REQ, 15 AC, 4 default | **Penyimpangan sadar** dari aturan CLAUDE.md (F12): draf dimulai secara lokal sebelum PR #9 di-merge; PR dibuka setelahnya, tanpa PR bertumpuk | tidak terukur |
 | 28 | 2026-12-04 | 11:18 | 11:20 | G1 spec 002 | PO | 4 keputusan dijawab langsung di sesi (tamu + token, retensi 2 tahun, batas 1..10/20, 15 menit) | Disetujui; F13 tidak muncul karena tidak lewat checkbox | — |
 | 29 | 2026-12-04 | 11:20 | 11:21 | Fase 3: plan 002 + ADR 0002 + kontrak + validasi kontrak | Agen (Opus) | plan.md (LLD sequence diagram, model data, state machine, kontrak error, STRIDE 9 baris, klasifikasi data 6 baris), ADR 0002, cart-order.yaml (5 path), `specs/contracts_test.go` | Kedua kontrak valid; test terbukti menangkap cacat F15; menunggu review plan | tidak terukur |
+| 30 | 2026-12-04 | 11:25 | 11:27 | Review plan 002 | PO / tech lead | ADR 0002 diterima; risiko diterima (tanpa enkripsi kolom, tanpa rate limit); sisa plan disetujui — dijawab langsung di sesi | Waktu tunggu ±2 menit | — |
+| 31 | 2026-12-04 | 11:27 | 11:24 | Fase 4: test-cases + tasks 002 | Agen (Opus) | 31 TC (6 Auto-Unit, 25 Auto-API, 3 konkurensi), 5 tugas; ambiguitas jumlah digit telepon (spec vs kontrak) diperjelas | Menunggu G2 | tidak terukur |
 
 ## Friksi standar
 

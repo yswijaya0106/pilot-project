@@ -1,5 +1,5 @@
 # 0002 — Reservasi stok dengan row lock berurutan dalam satu transaksi
-Status: Diusulkan · Tanggal: 2026-12-04 · Pemutus: tech lead (PO pada profil Minimal)
+Status: Diterima · Tanggal: 2026-12-04 · Pemutus: tech lead (PO pada profil Minimal)
 
 ## Konteks
 Checkout (spec 002) harus memesan stok semua item keranjang secara atomik tanpa oversell, termasuk saat 50 checkout bersamaan memperebutkan stok 10 (AC-002-8), dan target p95 ≤ 500 ms (REQ-002-9). Keranjang bisa berisi sampai 20 produk; dua keranjang dengan produk yang beririsan bisa checkout bersamaan. Requirement: REQ-002-4, REQ-002-6.
