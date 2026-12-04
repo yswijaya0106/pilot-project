@@ -1,7 +1,6 @@
 package order
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/yswijaya0106/pilot-project/internal/cart"
+	"github.com/yswijaya0106/pilot-project/internal/idempotency"
 	"github.com/yswijaya0106/pilot-project/internal/stock"
 )
 
@@ -62,12 +62,13 @@ func (s *Service) Checkout(ctx context.Context, cartID, token, key string, in Ch
 		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '500ms'"); err != nil {
 			return fmt.Errorf("lock_timeout: %w", err)
 		}
-		replay, err := claimKey(ctx, tx, cartID, key, RequestHash(in))
-		if err != nil || replay != nil {
-			if replay != nil {
-				res = *replay
-			}
+		replay, err := idempotency.Claim(ctx, tx, cartID, key, RequestHash(in))
+		if err != nil {
 			return err
+		}
+		if replay != nil {
+			res = Result{Body: replay, Replayed: true}
+			return nil
 		}
 		res, err = placeOrder(ctx, tx, cartID, key, in)
 		return err
@@ -76,37 +77,6 @@ func (s *Service) Checkout(ctx context.Context, cartID, token, key string, in Ch
 		return Result{}, mapDBError(err)
 	}
 	return res, nil
-}
-
-// claimKey mencatat key sebagai IN_PROGRESS. Bila key sudah ada: replay respons tersimpan (isi sama),
-// ErrKeyReused (isi beda), atau ErrInProgress. Permintaan bersamaan dengan key sama menunggu di unique index
-// sampai transaksi pertama selesai, lalu membaca hasilnya (AC-002-10).
-func claimKey(ctx context.Context, tx pgx.Tx, cartID, key string, hash []byte) (*Result, error) {
-	tag, err := tx.Exec(ctx, `INSERT INTO idempotency_keys (cart_id, key, request_hash, status)
-		VALUES ($1::uuid, $2, $3, 'IN_PROGRESS') ON CONFLICT DO NOTHING`, cartID, key, hash)
-	if err != nil {
-		return nil, fmt.Errorf("klaim idempotency key: %w", err)
-	}
-	if tag.RowsAffected() == 1 {
-		return nil, nil
-	}
-	var (
-		status string
-		stored []byte
-		body   []byte
-	)
-	err = tx.QueryRow(ctx, `SELECT status, request_hash, response_body FROM idempotency_keys
-		WHERE cart_id = $1::uuid AND key = $2`, cartID, key).Scan(&status, &stored, &body)
-	if err != nil {
-		return nil, fmt.Errorf("baca idempotency key: %w", err)
-	}
-	switch {
-	case status != "COMPLETED":
-		return nil, ErrInProgress
-	case !bytes.Equal(stored, hash):
-		return nil, ErrKeyReused
-	}
-	return &Result{Body: body, Replayed: true}, nil
 }
 
 func placeOrder(ctx context.Context, tx pgx.Tx, cartID, key string, in CheckoutInput) (Result, error) {
@@ -138,9 +108,8 @@ func placeOrder(ctx context.Context, tx pgx.Tx, cartID, key string, in CheckoutI
 	if _, err := tx.Exec(ctx, "UPDATE carts SET status = 'CHECKED_OUT', updated_at = now() WHERE id = $1::uuid", cartID); err != nil {
 		return Result{}, fmt.Errorf("tandai keranjang: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE idempotency_keys SET status = 'COMPLETED', response_status = 201, response_body = $3
-		WHERE cart_id = $1::uuid AND key = $2`, cartID, key, body); err != nil {
-		return Result{}, fmt.Errorf("simpan respons idempotency: %w", err)
+	if err := idempotency.Complete(ctx, tx, cartID, key, 201, body); err != nil {
+		return Result{}, err
 	}
 	return Result{Order: o, Body: body}, nil
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/yswijaya0106/pilot-project/internal/cart"
 	"github.com/yswijaya0106/pilot-project/internal/catalog"
 	"github.com/yswijaya0106/pilot-project/internal/order"
+	"github.com/yswijaya0106/pilot-project/internal/payment"
 	"github.com/yswijaya0106/pilot-project/internal/platform/config"
 	"github.com/yswijaya0106/pilot-project/internal/platform/db"
 	"github.com/yswijaya0106/pilot-project/internal/platform/httpx"
@@ -54,6 +55,7 @@ func newHandler(log *slog.Logger, pool *pgxpool.Pool) http.Handler {
 	carts := cart.NewRepository(pool)
 	cart.NewHandler(carts).Register(mux)
 	order.NewHandler(order.NewService(pool, carts), reg).Register(mux)
+	payment.NewHandler(payment.NewService(pool), reg).Register(mux)
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	return httpx.Chain(mux, httpx.Options{Logger: log, Timeout: requestTimeout, Registry: reg})
 }
