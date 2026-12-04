@@ -12,7 +12,7 @@ git checkout -q "$head_sha"
 jq -r '"# PR #\(.number): \(.title)\nPenulis: \(.author.login) · \(.headRefName) → \(.baseRefName)\n\n\(.body // "")"' "$out/pr.json" > "$out/mr.md"
 git diff "origin/$base...$head_sha" > "$out/diff.patch"
 git diff --stat "origin/$base...$head_sha" > "$out/changes.txt"
-gh pr view "$PR" --comments --json comments --jq '.comments[] | "## \(.author.login)\n\(.body)\n"' > "$out/discussions.md" || true
+gh pr view "$PR" --comments --json comments | jq -r -f scripts/ci/ai-review/discussions.jq > "$out/discussions.md" || true
 # Hasil test tidak dijalankan ulang di job ini; agen diminta menyatakan bila tidak tersedia.
 gh pr checks "$PR" > "$out/quality.md" 2>&1 || true
 echo "$head_sha" > "$out/head_sha"

@@ -29,7 +29,10 @@ TIMEOUT_S = 240
 CONTEXT_BUDGET = 150_000  # karakter isi (± 40k token); batas biaya per review
 FILE_LIMIT = 40_000
 FORBIDDEN_ENV = ("GITHUB_TOKEN", "GH_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN")
-CODE_EXT = re.compile(r"\.(go|sql|ya?ml|py|sh|js)$")
+CODE_EXT = re.compile(r"\.(go|sql|ya?ml|py|sh|js|jq)$")
+# Area berisiko yang tidak pernah diulas model ringan walau berupa dokumen: spec/plan/ADR, standar, dan konfigurasi
+# harness (standar 9: tanpa menurunkan model untuk pembayaran/data pribadi; standar 10: harness = kode).
+RISKY_PATH = re.compile(r"^(specs/|docs/adr/|docs/STANDAR|scripts/ci/|\.claude/|\.github/|CLAUDE\.md$|\.mcp\.json$)")
 
 
 def check_environment(env):
@@ -52,7 +55,8 @@ def choose_model(diff, env):
         if env["DEEPSEEK_MODEL"] not in ALLOWED_MODELS:
             raise SystemExit(f"DEEPSEEK_MODEL harus salah satu dari {', '.join(ALLOWED_MODELS)}")
         return env["DEEPSEEK_MODEL"]
-    if not any(CODE_EXT.search(p) for p in changed_files(diff)):
+    paths = changed_files(diff)
+    if not any(CODE_EXT.search(p) or RISKY_PATH.search(p) for p in paths):
         return LIGHT_MODEL
     return DEFAULT_MODEL
 
@@ -164,15 +168,23 @@ def call_model(context, system, model, key, post=_http_post, sleep=time.sleep, e
     raise SystemExit(f"DeepSeek HTTP {status}: {text[:300].replace(key, '[DISENSOR]')}")
 
 
+def load_inputs(root):
+    """Baca diff dan prompt; input hilang (langkah collect gagal) → pesan ringkas."""
+    diff_p, prompt_p = root / "build/ai-review/diff.patch", root / "scripts/ci/ai-review/prompt-deepseek.md"
+    missing = [str(p.relative_to(root)) for p in (diff_p, prompt_p) if not p.is_file()]
+    if missing:
+        raise SystemExit(f"input review tidak ada: {', '.join(missing)} (langkah kumpulkan input gagal?)")
+    return diff_p.read_text(encoding="utf-8", errors="replace"), prompt_p.read_text(encoding="utf-8")
+
+
 def main():
     env = dict(os.environ)
     check_environment(env)
     root = Path.cwd()
     out = root / "build/ai-review"
-    diff = (out / "diff.patch").read_text(encoding="utf-8", errors="replace")
+    diff, system = load_inputs(root)
     model = choose_model(diff, env)
     effort = choose_effort(env)
-    system = (root / "scripts/ci/ai-review/prompt-deepseek.md").read_text(encoding="utf-8")
     context = build_context(root, out)
     print(f"model: {model}; reasoning_effort: {effort}; konteks {len(context)} karakter; file berubah {len(changed_files(diff))}")
     review, usage = call_model(context, system, model, env["DEEPSEEK_API_KEY"], effort=effort)
