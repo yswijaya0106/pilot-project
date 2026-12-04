@@ -31,6 +31,10 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB, diambil dari jam sistem (`d
 | 23 | 2026-12-04 | 10:32 | 10:35 | T5 load test + runbook | Agen (Opus) | k6 v2.4.0 (checksum diverifikasi), seed 1.000 produk, skrip TC-001-13, workflow `load` (malam, manual, PR katalog), runbook + 5 skenario UAT | Lokal: 200 rps × 60 s, p95 daftar 1,4 ms, detail 0,76 ms, 0 gagal, 0 iterasi terbuang; RSS 24 MB setelah beban (anggaran 128 MB), goroutine kembali 10; skenario UAT U1–U5 sesuai | tidak terukur |
 | 24 | 2026-12-04 | 10:35 | 11:09 | Merge PR #8 (T5) + UAT ringan (G8) | PO | PR #8 di-merge; PO menyatakan selesai ("done") tanpa catatan hasil U1–U5 | Fitur 001 selesai; waktu tunggu 34 menit | — |
 | 25 | 2026-12-04 | 11:10 | 11:11 | Ringkasan pilot fitur 001 | Agen (Opus) | docs/pilot/RINGKASAN-001.md; status TC → dieksekusi-lulus; T5 → selesai | Menunggu review PO | tidak terukur |
+| 26 | 2026-12-04 | 11:11 | 11:18 | Merge PR #9 (ringkasan 001) + keputusan PO | PO | Friksi diterapkan setelah fitur 002; fitur 002 tanpa Katalon (dijawab langsung di sesi) | Waktu tunggu ±7 menit | — |
+| 27 | 2026-12-04 | 11:17 | 11:18 | Fase 1–2: spec 002 (tingkat Besar) | Agen (Opus) | spec.md: 9 REQ, 15 AC, 4 default | **Penyimpangan sadar** dari aturan CLAUDE.md (F12): draf dimulai secara lokal sebelum PR #9 di-merge; PR dibuka setelahnya, tanpa PR bertumpuk | tidak terukur |
+| 28 | 2026-12-04 | 11:18 | 11:20 | G1 spec 002 | PO | 4 keputusan dijawab langsung di sesi (tamu + token, retensi 2 tahun, batas 1..10/20, 15 menit) | Disetujui; F13 tidak muncul karena tidak lewat checkbox | — |
+| 29 | 2026-12-04 | 11:20 | 11:21 | Fase 3: plan 002 + ADR 0002 + kontrak + validasi kontrak | Agen (Opus) | plan.md (LLD sequence diagram, model data, state machine, kontrak error, STRIDE 9 baris, klasifikasi data 6 baris), ADR 0002, cart-order.yaml (5 path), `specs/contracts_test.go` | Kedua kontrak valid; test terbukti menangkap cacat F15; menunggu review plan | tidak terukur |
 
 ## Friksi standar
 
