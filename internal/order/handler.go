@@ -38,6 +38,38 @@ func NewHandler(svc Checkouter, reg prometheus.Registerer) *Handler {
 // Register memasang route checkout ke mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/carts/{id}/checkout", h.checkout)
+	mux.HandleFunc("GET /v1/orders/{id}", h.get)
+}
+
+func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !ids.Valid(id) {
+		httpx.WriteError(w, r, invalid("id"))
+		return
+	}
+	notFound := apperr.New(apperr.OrderNotFound, "order tidak ditemukan")
+	token, ok := httpx.BearerToken(r)
+	if !ok {
+		httpx.WriteError(w, r, notFound)
+		return
+	}
+	d, err := h.svc.Get(r.Context(), id, token)
+	if errors.Is(err, ErrOrderNotFound) {
+		httpx.WriteError(w, r, notFound)
+		return
+	}
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	body, err := DetailJSON(d)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 func (h *Handler) checkout(w http.ResponseWriter, r *http.Request) {
