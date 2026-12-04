@@ -48,12 +48,13 @@ Tingkat: **Sedang** (satu modul, tanpa data pribadi, kontrak API baru tetapi bel
 - Reservasi stok (fitur 002)
 
 ## Pertanyaan terbuka
-Tidak ada yang blocking. Default berikut dipakai sampai PO mengoreksi:
-- [NEEDS CLARIFICATION] Urutan default "terbaru dulu" — default: ya.
-- [NEEDS CLARIFICATION] Mata uang hanya IDR, harga bilangan bulat rupiah — default: ya (asumsi S4).
-- [NEEDS CLARIFICATION] `limit` maksimum 100 — default: ya.
+Tidak ada. Tiga default berikut dikonfirmasi PO saat G1 (2026-12-04):
+- [DIKONFIRMASI] Urutan default "terbaru dulu" — default: ya.
+- [DIKONFIRMASI] Mata uang hanya IDR, harga bilangan bulat rupiah — default: ya (asumsi S4).
+- [DIKONFIRMASI] `limit` maksimum 100 — default: ya.
 
 ## Riwayat perubahan
 | Tanggal | Perubahan | Dampak (AC/tugas/kontrak) | Disetujui |
 |---|---|---|---|
-| 2026-12-04 | Draf awal | — | Menunggu PO (G1) |
+| 2026-12-04 | Draf awal | — | — |
+| 2026-12-04 | G1 disetujui PO, termasuk 3 default di "Pertanyaan terbuka" | — | PO, 2026-12-04 09:40 WIB |

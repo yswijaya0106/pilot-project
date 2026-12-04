@@ -1,6 +1,6 @@
 # Plan 001 — Katalog & stok
 
-Status: **draf, menunggu G1** (spec 001 belum disetujui PO). Disusun agar G1 dan review plan bisa dilakukan dalam satu putaran; bila spec berubah, plan direvisi.
+Status: **menunggu review tech lead.** G1 spec 001 disetujui 2026-12-04; spec tidak berubah sehingga plan tidak perlu direvisi.
 
 ## Ringkasan pendekatan
 Bangun walking skeleton layanan (config, logging, pool DB, migrasi, middleware, health/readiness) lalu modul `catalog` dengan dua endpoint baca. Satu query join per request (produk + stok), paginasi keyset dengan cursor buram (opaque). Tanpa lapisan service terpisah: handler → repository, karena belum ada logika bisnis selain perhitungan stok tersedia (KISS/YAGNI, standar 1.1).

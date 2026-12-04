@@ -13,6 +13,9 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB. Token/biaya hanya dari sumb
 | 5 | 2026-12-04 | 09:35 | 09:37 | Kickoff paket A–H (11.0) | Agen (Opus) | docs/kickoff.md (90 baris): 7 BR, 5 fitur, 6 asumsi, 3 pertanyaan non-blocking | Menunggu konfirmasi asumsi S3–S6 | tidak terukur |
 | 6 | 2026-12-04 | 09:36 | 09:37 | Fase 1–2: spec 001 (template 12.3) | Agen (Opus) | spec.md (59 baris): 6 REQ, 11 AC, 3 default `[NEEDS CLARIFICATION]` | Menunggu G1 (PO) | tidak terukur |
 | 7 | 2026-12-04 | 09:37 | 09:37 | Fase 3: plan 001 + kontrak (template 12.4) | Agen (Opus) | plan.md (86 baris), contracts/catalog.yaml (OpenAPI 3.1, 4 path) | Draf; menunggu G1 lalu review tech lead | tidak terukur |
+| 8 | 2026-12-04 | 09:37 | 09:40 | G1 spec 001 + merge PR #1 | PO | Spec disetujui dengan 3 default; PR #1 di-merge | Waktu tunggu gerbang ±3 menit | — |
+| 9 | 2026-12-04 | 09:40 | 09:41 | Pemulihan: PR #2 ter-merge ke base `feat/000-fondasi`, bukan `main` | Agen (Opus) | Branch 001 disinkronkan (merge `origin/main`); PR baru langsung ke `main` | Dokumen 001 belum di `main` sampai PR baru di-merge | tidak terukur |
+| 10 | 2026-12-04 | 09:41 | 09:44 | Fase 4: test-cases + tasks (7.4, 12.16, 12.5) | Agen (Opus) | test-cases.md: 19 TC (9 Auto-Unit, 9 Auto-API, 1 campuran); tasks.md: 5 tugas, 1 PR per tugas | Menunggu G2 dan review plan | tidak terukur |
 
 ## Friksi standar
 
@@ -29,3 +32,4 @@ Aturan yang ambigu, bertentangan, atau terlalu berat saat diterapkan. Diusulkan 
 | F7 | 2, G1 → fase 3 | Plan seharusnya disusun setelah G1, tetapi dengan agen menunggu G1 dulu menambah satu putaran tunggu | Plan disusun sebagai draf "menunggu G1" dalam PR yang sama | Izinkan spec + draf plan dalam satu PR untuk tingkat Sedang; plan tidak boleh di-merge sebelum G1 |
 | F8 | 12.3 | Template spec tidak punya tempat untuk pekerjaan teknis non-fitur (walking skeleton) | Ditulis di tujuan spec 001 dan sebagai komponen di plan | Tambah baris "Pekerjaan pendukung" di template plan 12.4 |
 | F9 | G1, 10 DoR, 12.3 | DoR mensyaratkan tanpa `[NEEDS CLARIFICATION]`, tetapi 11.0 menganjurkan default untuk butir non-blocking; tidak jelas apakah default yang belum dikonfirmasi memblokir G1 | Default ditulis eksplisit; PO mengonfirmasi saat G1 | Bedakan `[NEEDS CLARIFICATION]` (blocking) dan `[DEFAULT]` (non-blocking, dikonfirmasi saat G1) |
+| F10 | 6.1, P5 | PR bertumpuk (base = branch PR sebelumnya) ter-merge ke base lama setelah PR induk masuk `main`; isinya tidak sampai ke `main` tanpa terlihat | PR baru langsung ke `main`; aturan di CLAUDE.md: PR selalu ke `main`, tunggu merge sebelum PR berikutnya | Tambah di 6.1: PR bertumpuk wajib diganti base-nya ke branch integrasi sebelum di-merge, atau hindari |
