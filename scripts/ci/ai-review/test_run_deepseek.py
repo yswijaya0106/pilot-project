@@ -100,6 +100,22 @@ class Isolation(unittest.TestCase):
         self.assertEqual(len(calls), rd.MAX_ATTEMPTS)
         self.assertNotIn(FAKE_KEY, str(cm.exception))
 
+    def test_empty_content_reports_finish_reason_and_usage(self):
+        # Mode thinking DeepSeek: penalaran (reasoning_content) memakan max_tokens sehingga content bisa kosong.
+        def fake_post(url, headers, body, timeout):
+            return 200, json.dumps({"choices": [{"message": {"content": "", "reasoning_content": "panjang"},
+                                                 "finish_reason": "length"}],
+                                    "usage": {"completion_tokens": 4000, "completion_tokens_details": {"reasoning_tokens": 4000}}})
+
+        with self.assertRaises(SystemExit) as cm:
+            rd.call_model("ctx", "sys", "m", FAKE_KEY, post=fake_post)
+        self.assertIn("length", str(cm.exception))
+        self.assertIn("4000", str(cm.exception))
+
+    def test_output_budget_leaves_room_for_thinking(self):
+        # cpit-maps memakai 16000 untuk model yang sama; 4000 terbukti habis untuk penalaran (PR #27, run pertama).
+        self.assertGreaterEqual(rd.MAX_OUTPUT_TOKENS, 16000)
+
     def test_empty_review_fails(self):
         def fake_post(url, headers, body, timeout):
             return 200, json.dumps({"choices": [{"message": {"content": "  "}}]})
