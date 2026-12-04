@@ -27,6 +27,10 @@ var statusByCode = map[Code]int{
 	OutOfStock:           http.StatusConflict,
 	RequestInProgress:    http.StatusConflict,
 	IdempotencyKeyReused: http.StatusUnprocessableEntity,
+	// fitur 003
+	OrderNotPayable:   http.StatusConflict,
+	PaymentInProgress: http.StatusConflict,
+	InvalidSignature:  http.StatusUnauthorized,
 }
 
 // Error adalah error yang aman ditampilkan ke klien.
@@ -70,7 +74,7 @@ func (e *Error) WithDetails(key string, v any) *Error {
 	return e
 }
 
-// Kode error fitur 003 (contracts/payment.yaml). Status HTTP diisi di commit implementasi T1.
+// Kode error fitur 003 (contracts/payment.yaml).
 const (
 	OrderNotPayable   Code = "ORDER_NOT_PAYABLE"
 	PaymentInProgress Code = "PAYMENT_IN_PROGRESS"

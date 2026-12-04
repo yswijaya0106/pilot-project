@@ -24,7 +24,10 @@ var (
 	validLevels = map[string]bool{"debug": true, "info": true, "warn": true, "error": true}
 )
 
-const maxShutdownTimeout = time.Minute
+const (
+	maxShutdownTimeout = time.Minute
+	minWebhookSecret   = 32 // byte; HMAC-SHA256 (plan 003, threat model S)
+)
 
 // Load membaca konfigurasi lewat getenv (os.Getenv di produksi, fungsi palsu di test).
 func Load(getenv func(string) string) (Config, error) {
@@ -48,6 +51,12 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if err := parseMaxConns(getenv("DB_MAX_CONNS"), &cfg); err != nil {
 		return Config{}, err
+	}
+	if v := getenv("FAKEPAY_WEBHOOK_SECRET"); v != "" {
+		if len(v) < minWebhookSecret {
+			return Config{}, fmt.Errorf("FAKEPAY_WEBHOOK_SECRET minimal %d byte", minWebhookSecret)
+		}
+		cfg.WebhookSecret = v
 	}
 	return cfg, nil
 }
@@ -84,4 +93,20 @@ func parseMaxConns(v string, cfg *Config) error {
 	}
 	cfg.DBMaxConns = int32(n)
 	return nil
+}
+
+// String menyembunyikan rahasia bila Config tercetak lewat fmt/log.
+func (c Config) String() string {
+	return fmt.Sprintf("Config{Name:%s Env:%s HTTPAddr:%s LogLevel:%s DBMaxConns:%d WebhookSecret:%s}",
+		c.Name, c.Env, c.HTTPAddr, c.LogLevel, c.DBMaxConns, redact(c.WebhookSecret))
+}
+
+// GoString dipakai fmt untuk %#v.
+func (c Config) GoString() string { return c.String() }
+
+func redact(s string) string {
+	if s == "" {
+		return "(kosong)"
+	}
+	return "[DISENSOR]"
 }

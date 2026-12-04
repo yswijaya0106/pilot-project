@@ -141,19 +141,7 @@ func TestLockOrderedNoDeadlockWithReversedInput(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs <- inTx(t, pool, func(tx pgx.Tx) error {
-				if _, err := tx.Exec(context.Background(), "SET LOCAL lock_timeout = '2s'"); err != nil {
-					return err
-				}
-				if _, err := stock.LockOrdered(context.Background(), tx, order); err != nil {
-					return err
-				}
-				lines := make([]stock.Line, len(order))
-				for j, id := range order {
-					lines[j] = stock.Line{ProductID: id, Quantity: 1}
-				}
-				return stock.Reserve(context.Background(), tx, lines)
-			})
+			errs <- reserveOneEach(t, pool, order)
 		}()
 	}
 	wg.Wait()
@@ -168,4 +156,22 @@ func TestLockOrderedNoDeadlockWithReversedInput(t *testing.T) {
 			t.Fatalf("reserved = %d, want 40", l.Reserved)
 		}
 	}
+}
+
+// reserveOneEach mengunci produk dalam urutan input lewat LockOrdered lalu memesan 1 unit masing-masing.
+func reserveOneEach(t *testing.T, pool *pgxpool.Pool, order []string) error {
+	t.Helper()
+	return inTx(t, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(context.Background(), "SET LOCAL lock_timeout = '2s'"); err != nil {
+			return err
+		}
+		if _, err := stock.LockOrdered(context.Background(), tx, order); err != nil {
+			return err
+		}
+		lines := make([]stock.Line, len(order))
+		for j, id := range order {
+			lines[j] = stock.Line{ProductID: id, Quantity: 1}
+		}
+		return stock.Reserve(context.Background(), tx, lines)
+	})
 }

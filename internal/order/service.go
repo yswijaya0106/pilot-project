@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/yswijaya0106/pilot-project/internal/cart"
+	"github.com/yswijaya0106/pilot-project/internal/stock"
 )
 
 // Authorizer memeriksa token keranjang (diimplementasikan cart.Repository).
@@ -167,28 +168,22 @@ func loadLines(ctx context.Context, tx pgx.Tx, cartID string) ([]cartLine, error
 	return lines, nil
 }
 
-// reserveStock mengunci baris stok berurutan menurut product_id (ADR 0002), memeriksa ketersediaan,
-// lalu memesan semua item dalam satu UPDATE. Produk nonaktif dianggap stok 0.
+// reserveStock mengunci baris stok berurutan (internal/stock, ADR 0002), memeriksa ketersediaan, lalu memesan
+// semua item dalam satu UPDATE. Produk nonaktif atau tanpa baris stok dianggap stok 0.
 func reserveStock(ctx context.Context, tx pgx.Tx, lines []cartLine) error {
 	pids := make([]string, len(lines))
-	qtys := make([]int32, len(lines))
+	want := make([]stock.Line, len(lines))
 	for i, l := range lines {
-		pids[i], qtys[i] = l.item.ProductID, int32(l.item.Quantity)
+		pids[i] = l.item.ProductID
+		want[i] = stock.Line{ProductID: l.item.ProductID, Quantity: l.item.Quantity}
 	}
-	rows, err := tx.Query(ctx, `SELECT product_id::text, on_hand - reserved FROM stock
-		WHERE product_id = ANY($1::uuid[]) ORDER BY product_id FOR UPDATE`, pids)
+	levels, err := stock.LockOrdered(ctx, tx, pids)
 	if err != nil {
-		return fmt.Errorf("kunci stok: %w", err)
-	}
-	available := map[string]int{}
-	var pid string
-	var n int
-	if _, err := pgx.ForEachRow(rows, []any{&pid, &n}, func() error { available[pid] = n; return nil }); err != nil {
-		return fmt.Errorf("kunci stok: %w", err)
+		return err
 	}
 	var short []Shortage
 	for _, l := range lines {
-		avail := max(available[l.item.ProductID], 0)
+		avail := levels[l.item.ProductID].Available()
 		if !l.active {
 			avail = 0
 		}
@@ -199,12 +194,7 @@ func reserveStock(ctx context.Context, tx pgx.Tx, lines []cartLine) error {
 	if len(short) > 0 {
 		return &OutOfStockError{Shortages: short}
 	}
-	_, err = tx.Exec(ctx, `UPDATE stock s SET reserved = s.reserved + v.qty, updated_at = now()
-		FROM unnest($1::uuid[], $2::int[]) AS v(pid, qty) WHERE s.product_id = v.pid`, pids, qtys)
-	if err != nil {
-		return fmt.Errorf("pesan stok: %w", err)
-	}
-	return nil
+	return stock.Reserve(ctx, tx, want)
 }
 
 func insertOrder(ctx context.Context, tx pgx.Tx, cartID string, lines []cartLine, in CheckoutInput) (Order, error) {
