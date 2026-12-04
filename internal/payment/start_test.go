@@ -36,7 +36,7 @@ func newEnv(t *testing.T) env {
 	carts := cart.NewRepository(pool)
 	cart.NewHandler(carts).Register(mux)
 	order.NewHandler(order.NewService(pool, carts), prometheus.NewRegistry()).Register(mux)
-	payment.NewHandler(payment.NewService(pool), prometheus.NewRegistry()).Register(mux)
+	payment.NewHandler(payment.NewService(pool), payment.NewVerifier(webhookSecret, time.Now), prometheus.NewRegistry()).Register(mux)
 	return env{pool: pool, mux: mux}
 }
 

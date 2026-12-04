@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func startServer(t *testing.T, ctx context.Context, logs *bytes.Buffer) (string,
 	t.Helper()
 	dbURL := dbtest.URL(t)
 	getenv := func(k string) string {
-		return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "SHUTDOWN_TIMEOUT": "2s", "DATABASE_URL": dbURL}[k]
+		return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "SHUTDOWN_TIMEOUT": "2s", "DATABASE_URL": dbURL, "FAKEPAY_WEBHOOK_SECRET": testWebhookSecret}[k]
 	}
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
@@ -83,6 +84,15 @@ func TestRun_ServesAndShutsDownGracefully(t *testing.T) {
 	if code := get(t, client, "http://"+addr+"/v1/products"); code != http.StatusOK {
 		t.Fatalf("GET /v1/products = %d, want 200 (rute katalog terpasang)", code)
 	}
+	// Rute webhook terpasang dengan verifikasi tanda tangan (tanpa header → 401).
+	resp, err := client.Post("http://"+addr+"/v1/webhooks/fakepay", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("POST /v1/webhooks/fakepay tanpa tanda tangan = %d, want 401", resp.StatusCode)
+	}
 	client.CloseIdleConnections()
 
 	cancel()
@@ -109,7 +119,9 @@ func TestRun_FailsFastWithoutUsableDatabase(t *testing.T) {
 	}
 	for name, url := range cases {
 		t.Run(name, func(t *testing.T) {
-			getenv := func(k string) string { return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "DATABASE_URL": url}[k] }
+			getenv := func(k string) string {
+				return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "DATABASE_URL": url, "FAKEPAY_WEBHOOK_SECRET": testWebhookSecret}[k]
+			}
 			done := make(chan error, 1)
 			go func() { done <- run(context.Background(), getenv, io.Discard, nil) }()
 			select {
@@ -121,5 +133,21 @@ func TestRun_FailsFastWithoutUsableDatabase(t *testing.T) {
 				t.Fatal("run() tidak gagal cepat (≤ 5 s) tanpa database")
 			}
 		})
+	}
+}
+
+// testWebhookSecret sintetis (repo publik).
+const testWebhookSecret = "rahasia-main-uji-sintetis-0123456789ab"
+
+// TC-003-26: layanan tidak start tanpa rahasia webhook; pesan tidak memuat nilai rahasia.
+func TestTC003_26_RunFailsWithoutWebhookSecret(t *testing.T) {
+	for name, secret := range map[string]string{"kosong": "", "pendek": "rahasia-pendek-sintetis"} {
+		getenv := func(k string) string {
+			return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "DATABASE_URL": "postgres://u@127.0.0.1:1/x", "FAKEPAY_WEBHOOK_SECRET": secret}[k]
+		}
+		err := run(context.Background(), getenv, io.Discard, nil)
+		if err == nil || !strings.Contains(err.Error(), "FAKEPAY_WEBHOOK_SECRET") || (secret != "" && strings.Contains(err.Error(), secret)) {
+			t.Errorf("%s: run() error = %v", name, err)
+		}
 	}
 }
