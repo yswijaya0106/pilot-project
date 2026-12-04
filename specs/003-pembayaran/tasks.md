@@ -4,7 +4,7 @@ Satu tugas = satu branch = satu PR ke `main` (standar v1.17, 6.1: tanpa PR bertu
 
 | ID | Tugas | AC / TC | Bergantung pada | File/modul | Mode (4.5) | Status |
 |----|-------|---------|-----------------|------------|------------|--------|
-| T1 | `internal/stock` (kunci berurutan, reserve/release/sell) + checkout memakai helper ini; migrasi 0004; kode error; konfigurasi rahasia webhook (dibaca, panjang minimal, disensor di log; kewajiban saat startup ditunda ke T3, review T1) | TC-003-25 | — | internal/stock, internal/order, migrations, platform | Interaktif (review `reviewer`) | todo |
+| T1 | `internal/stock` (kunci berurutan, reserve/release/sell) + checkout memakai helper ini; migrasi 0004; kode error; konfigurasi rahasia webhook (dibaca, panjang minimal, disensor di log; kewajiban saat startup ditunda ke T3, review T1) | TC-003-25 | — | internal/stock, internal/order, migrations, platform | Interaktif (review `reviewer`) | review |
 | T2 | Mulai pembayaran `POST /v1/orders/{id}/payments` | AC-003-1, -2 / TC-003-1..5 | T1 | internal/payment | Interaktif (review `security`) | todo |
 | T3 | Webhook: verifikasi tanda tangan & waktu, dedup event, transisi PAID/FAILED/MISMATCH/PAID_LATE/IGNORED/UNKNOWN, log bersih; rahasia webhook wajib saat startup | AC-003-3..9, -12 / TC-003-6..15, -19, -23, -26 | T2 | internal/payment | Interaktif (Opus; review `security`) | todo |
 | T4 | Job kedaluwarsa + pembersihan idempotency + siklus hidup di `cmd/api` + kill switch | AC-003-10, -11, -13 / TC-003-16..18, -20 | T3 | internal/payment, cmd/api | Interaktif (Opus; review `security`) | todo |
