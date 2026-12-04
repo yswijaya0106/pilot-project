@@ -38,6 +38,8 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB, diambil dari jam sistem (`d
 | 30 | 2026-12-04 | 11:25 | 11:27 | Review plan 002 | PO / tech lead | ADR 0002 diterima; risiko diterima (tanpa enkripsi kolom, tanpa rate limit); sisa plan disetujui — dijawab langsung di sesi | Waktu tunggu ±2 menit | — |
 | 31 | 2026-12-04 | 11:27 | 11:24 | Fase 4: test-cases + tasks 002 | Agen (Opus) | 31 TC (6 Auto-Unit, 25 Auto-API, 3 konkurensi), 5 tugas; ambiguitas jumlah digit telepon (spec vs kontrak) diperjelas | Menunggu G2 | tidak terukur |
 | 32 | 2026-12-04 | 11:25 | 11:25 | G2 fitur 002 | PO | 31 TC + 5 tugas disetujui (dijawab langsung di sesi) | Siap implementasi setelah PR #10 di-merge | — |
+| 33 | 2026-12-04 | 11:29 | 11:32 | Merge PR #10 (dokumen 002) | PO | PR #10 di-merge | Waktu tunggu ±3 menit setelah CI hijau | — |
+| 34 | 2026-12-04 | 11:32 | 13:15 | Fitur 002 T1: migrasi 0002, kode error, decoder JSON, token Bearer | Agen (Opus) | 5 test merah (cb9fd7d) → hijau; trigger append-only, constraint keranjang/order/idempotency; 1 test lama dibuat bergantung pada jumlah file migrasi | Lint 0 issue (setelah 2 temuan: kompleksitas, De Morgan), test hijau, 20× berulang, coverage 90,3%, govulncheck bersih | tidak terukur |
 
 ## Friksi standar
 

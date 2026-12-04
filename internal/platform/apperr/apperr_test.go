@@ -9,10 +9,10 @@ import (
 
 func TestHTTPStatus(t *testing.T) {
 	cases := map[Code]int{
-		Validation:      http.StatusBadRequest,
-		ProductNotFound: http.StatusNotFound,
-		Internal:        http.StatusInternalServerError,
-		Code("UNKNOWN"): http.StatusInternalServerError,
+		Validation:           http.StatusBadRequest,
+		ProductNotFound:      http.StatusNotFound,
+		Internal:             http.StatusInternalServerError,
+		Code("UNKNOWN"):      http.StatusInternalServerError,
 		CartNotFound:         http.StatusNotFound,
 		OrderNotFound:        http.StatusNotFound,
 		CartCheckedOut:       http.StatusConflict,
