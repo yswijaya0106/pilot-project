@@ -1,6 +1,7 @@
 package payment
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,32 +19,25 @@ func (h *Handler) webhook(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, httpx.MaxBodyBytes))
 	if err != nil {
-		h.webhookFail(w, r, "", "invalid", "body melebihi 16 KB atau tidak terbaca",
+		h.webhookFail(w, r, "", false, "invalid", "body melebihi 16 KB atau tidak terbaca",
 			apperr.New(apperr.Validation, "body melebihi 16 KB"))
 		return
 	}
 	if err := h.verifier.Verify(r.Header.Get("X-Fakepay-Timestamp"), r.Header.Get("X-Fakepay-Signature"), body); err != nil {
-		// event_id dari body yang BELUM terverifikasi: hanya untuk korelasi log, ditandai verified=false.
-		h.webhookFail(w, r, unverifiedEventID(body), "invalid_signature", "tanda tangan atau timestamp tidak valid",
+		// event_id dari body yang belum terverifikasi tidak dicatat: penyerang bisa memalsukan event_id event asli.
+		h.webhookFail(w, r, "", false, "invalid_signature", "tanda tangan atau timestamp tidak valid",
 			apperr.New(apperr.InvalidSignature, "tanda tangan webhook tidak valid"))
 		return
 	}
 	ev, err := ParseEvent(body)
 	if err != nil {
-		h.webhookFail(w, r, unverifiedEventID(body), "invalid", "body tidak sesuai kontrak",
+		h.webhookFail(w, r, parsedEventID(body), true, "invalid", "body tidak sesuai kontrak",
 			apperr.New(apperr.Validation, "body webhook tidak sesuai kontrak"))
 		return
 	}
 	out, err := h.svc.Webhook(ctx, ev)
 	if err != nil {
-		result, reason, mapped := "error", "gagal diproses; penyedia akan mengirim ulang", err
-		if errors.Is(err, ErrUnavailable) {
-			result, reason = "unavailable", "kunci sibuk; penyedia akan mengirim ulang"
-			mapped = apperr.New(apperr.Unavailable, "sedang sibuk; kirim ulang")
-		}
-		h.webhooks.WithLabelValues(result).Inc()
-		logging.From(ctx).WarnContext(ctx, "webhook", "event_id", ev.EventID, "verified", true, "result", result, "reason", reason)
-		httpx.WriteError(w, r, mapped)
+		h.webhookError(w, r, ev, err)
 		return
 	}
 	h.webhooks.WithLabelValues(out.Result).Inc()
@@ -51,22 +45,42 @@ func (h *Handler) webhook(w http.ResponseWriter, r *http.Request) {
 	if out.PaymentID != "" {
 		attrs = append(attrs, "payment_id", out.PaymentID)
 	}
+	if out.Result == ResultMismatch || out.Result == ResultPaidLate {
+		// Jumlah yang benar-benar dibayar untuk refund CS (bukan data pribadi; juga di webhook_events).
+		attrs = append(attrs, "amount", ev.Amount, "currency", ev.Currency)
+	}
 	logging.From(ctx).InfoContext(ctx, "webhook", attrs...)
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"received": true})
 }
 
-func (h *Handler) webhookFail(w http.ResponseWriter, r *http.Request, eventID, result, reason string, err *apperr.Error) {
+// webhookError: 503 untuk kunci sibuk/timeout (aman diulang), selain itu 500. Tepat satu baris log "webhook"
+// (pesan error di sana); respons memakai apperr agar httpx.WriteError tidak menulis baris log kedua (AC-003-12).
+func (h *Handler) webhookError(w http.ResponseWriter, r *http.Request, ev Event, err error) {
+	result, reason := "error", "gagal diproses; penyedia akan mengirim ulang"
+	mapped := apperr.New(apperr.Internal, "terjadi kesalahan internal")
+	if errors.Is(err, ErrUnavailable) || errors.Is(err, context.DeadlineExceeded) {
+		result, reason = "unavailable", "kunci sibuk atau batas waktu; penyedia akan mengirim ulang"
+		mapped = apperr.New(apperr.Unavailable, "sedang sibuk; kirim ulang")
+	}
 	h.webhooks.WithLabelValues(result).Inc()
-	logging.From(r.Context()).WarnContext(r.Context(), "webhook", "event_id", eventID, "verified", false, "result", result, "reason", reason)
+	logging.From(r.Context()).ErrorContext(r.Context(), "webhook", "event_id", ev.EventID, "verified", true,
+		"result", result, "reason", reason, "error.message", err.Error())
+	httpx.WriteError(w, r, mapped)
+}
+
+func (h *Handler) webhookFail(w http.ResponseWriter, r *http.Request, eventID string, verified bool, result, reason string, err *apperr.Error) {
+	h.webhooks.WithLabelValues(result).Inc()
+	logging.From(r.Context()).WarnContext(r.Context(), "webhook", "event_id", eventID, "verified", verified, "result", result, "reason", reason)
 	httpx.WriteError(w, r, err)
 }
 
-// unverifiedEventID mengambil event_id (≤ 100 karakter) dari body yang belum dipercaya; "" bila tidak ada.
-func unverifiedEventID(body []byte) string {
+// parsedEventID mengambil event_id (≤ 100 karakter, tanpa karakter kontrol) dari body bertanda tangan valid yang
+// gagal validasi, untuk korelasi dengan penyedia; "" bila tidak ada.
+func parsedEventID(body []byte) string {
 	var v struct {
 		EventID string `json:"event_id"`
 	}
-	if json.Unmarshal(body, &v) != nil || len(v.EventID) > 100 {
+	if json.Unmarshal(body, &v) != nil || len(v.EventID) > 100 || !printable(v.EventID) {
 		return ""
 	}
 	return v.EventID
