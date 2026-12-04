@@ -473,3 +473,19 @@ func checkErrorPathFields(t *testing.T, lines []string) {
 		t.Errorf("log mismatch tanpa jumlah dibayar: %s", lines[3])
 	}
 }
+
+// Keputusan PO 2026-12-04 (di sesi, review security T3 saran 5): PAID untuk order yang sudah lewat expires_at tetapi
+// belum dikedaluwarsakan job (status masih PENDING_PAYMENT, stok masih terpesan) diterima sebagai PAID.
+func TestPaidAfterExpiresAtBeforeJobIsAccepted(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "A", 1000, 2)
+	if _, err := e.pool.Exec(context.Background(), "UPDATE orders SET expires_at = now() - interval '1 minute' WHERE id = $1", p.OrderID); err != nil {
+		t.Fatal(err)
+	}
+	before := e.snap(t, p, ref)
+	ok200(t, e.send(t, event{"evt-tepat-batas", ref, "PAID", 2000, "IDR"}))
+	after := e.snap(t, p, ref)
+	if after.OrderStatus != "PAID" || after.PaymentStatus != "PAID" || after.OnHand != before.OnHand-2 || after.Reserved != before.Reserved-2 {
+		t.Fatalf("%+v → %+v", before, after)
+	}
+}
