@@ -64,7 +64,7 @@ func Sell(ctx context.Context, tx pgx.Tx, lines []Line) error {
 		FROM unnest($1::uuid[], $2::int[]) AS v(pid, qty) WHERE s.product_id = v.pid`, lines)
 }
 
-// apply menjalankan satu UPDATE untuk semua baris; check constraint tabel stock (stok tidak negatif,
+// apply menjalankan satu UPDATE untuk semua baris dan gagal bila tidak tepat satu baris per line; check constraint tabel stock (stok tidak negatif,
 // reserved ≤ on_hand) menolak operasi yang melebihi jumlah terpesan.
 func apply(ctx context.Context, tx pgx.Tx, op, sql string, lines []Line) error {
 	pids := make([]string, len(lines))
@@ -72,8 +72,14 @@ func apply(ctx context.Context, tx pgx.Tx, op, sql string, lines []Line) error {
 	for i, l := range lines {
 		pids[i], qtys[i] = l.ProductID, int32(l.Quantity)
 	}
-	if _, err := tx.Exec(ctx, sql, pids, qtys); err != nil {
+	tag, err := tx.Exec(ctx, sql, pids, qtys)
+	if err != nil {
 		return fmt.Errorf("%s: %w", op, err)
+	}
+	// UPDATE … FROM mengubah setiap baris paling banyak sekali: produk tanpa baris stok atau product_id ganda
+	// membuat jumlah baris kurang dari jumlah line, dan sebagian kuantitas akan hilang diam-diam.
+	if n := tag.RowsAffected(); n != int64(len(lines)) {
+		return fmt.Errorf("%s: %d baris stok berubah untuk %d line (produk tanpa stok atau id ganda)", op, n, len(lines))
 	}
 	return nil
 }

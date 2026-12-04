@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 )
@@ -16,7 +17,7 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	DatabaseURL     string // divalidasi saat pool dibuat (db.Open)
 	DBMaxConns      int32
-	WebhookSecret   string // FAKEPAY_WEBHOOK_SECRET; tidak pernah dicetak (lihat String)
+	WebhookSecret   string // FAKEPAY_WEBHOOK_SECRET; tidak pernah dicetak (lihat String, LogValue)
 }
 
 var (
@@ -103,6 +104,21 @@ func (c Config) String() string {
 
 // GoString dipakai fmt untuk %#v.
 func (c Config) GoString() string { return c.String() }
+
+// LogValue dipakai log/slog (JSONHandler mengabaikan String): rahasia webhook dan DATABASE_URL (memuat
+// password) tidak pernah masuk log.
+func (c Config) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("name", c.Name),
+		slog.String("env", c.Env),
+		slog.String("http_addr", c.HTTPAddr),
+		slog.String("log_level", c.LogLevel),
+		slog.Duration("shutdown_timeout", c.ShutdownTimeout),
+		slog.String("database_url", redact(c.DatabaseURL)),
+		slog.Int("db_max_conns", int(c.DBMaxConns)),
+		slog.String("webhook_secret", redact(c.WebhookSecret)),
+	)
+}
 
 func redact(s string) string {
 	if s == "" {

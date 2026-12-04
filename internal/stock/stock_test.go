@@ -187,6 +187,11 @@ func TestLockOrderedLocksInProductIDOrder(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT min(product_id::text), max(product_id::text) FROM stock WHERE product_id IN ($1, $2)", x, y).Scan(&lo, &hi); err != nil {
 		t.Fatal(err)
 	}
+	// UPDATE menulis versi baru baris id terkecil di belakang heap: tanpa ORDER BY, scan fisik selalu bertemu id
+	// terbesar lebih dulu, sehingga test ini pasti merah bila pengurutan hilang (bukan tergantung uuid acak).
+	if _, err := pool.Exec(ctx, "UPDATE stock SET updated_at = now() WHERE product_id = $1", lo); err != nil {
+		t.Fatal(err)
+	}
 	txA, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -198,22 +203,23 @@ func TestLockOrderedLocksInProductIDOrder(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- inTx(t, pool, func(tx pgx.Tx) error {
+			// Paksa scan heap: urutan kunci tidak boleh bergantung pada rencana query (index scan PK kebetulan urut).
+			if _, err := tx.Exec(ctx, "SET LOCAL enable_indexscan = off; SET LOCAL enable_bitmapscan = off"); err != nil {
+				return err
+			}
 			_, err := stock.LockOrdered(ctx, tx, []string{hi, lo})
 			return err
 		})
 	}()
 	// Tunggu sampai Tx B benar-benar menunggu kunci (terlihat di pg_stat_activity).
 	waitForLockWaiter(t, pool)
-	var free bool
-	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "SELECT 1 FROM stock WHERE product_id = $1 FOR UPDATE NOWAIT", hi)
-		free = err == nil
-		return nil
-	})
+	txC, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !free {
+	_, nowaitErr := txC.Exec(ctx, "SELECT 1 FROM stock WHERE product_id = $1 FOR UPDATE NOWAIT", hi)
+	_ = txC.Rollback(ctx)
+	if nowaitErr != nil {
 		t.Fatal("produk dengan id terbesar sudah dikunci sebelum id terkecil: LockOrdered tidak mengunci berurutan")
 	}
 	_ = txA.Rollback(ctx)

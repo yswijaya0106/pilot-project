@@ -13,14 +13,14 @@ CREATE TABLE payments (
 );
 -- Satu pembayaran aktif (PENDING atau PAID) per order (REQ-003-1).
 CREATE UNIQUE INDEX payments_one_active_per_order ON payments (order_id) WHERE status IN ('PENDING', 'PAID');
-CREATE INDEX payments_order_idx ON payments (order_id);
 
 -- Event webhook yang tanda tangannya valid (tanpa body mentah). Yang gagal verifikasi hanya dicatat di log.
 CREATE TABLE webhook_events (
     event_id     text        PRIMARY KEY CHECK (length(event_id) BETWEEN 1 AND 100),
     provider_ref text,
     event_status text,
-    result       text        NOT NULL,
+    result       text        NOT NULL
+                             CHECK (result IN ('PROCESSED', 'UNKNOWN_REFERENCE', 'MISMATCH', 'PAID_LATE', 'IGNORED')),
     reason       text,
     received_at  timestamptz NOT NULL DEFAULT now()
 );
