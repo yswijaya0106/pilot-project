@@ -154,8 +154,21 @@ class Isolation(unittest.TestCase):
 
     def test_output_budget_leaves_room_for_thinking(self):
         # PR #27: 4000 lalu 16000 token habis seluruhnya untuk penalaran (reasoning_tokens = max_tokens) pada effort
-        # bawaan "high". Dokumentasi DeepSeek: reasoning_effort none/low/high/max; bawaan max_tokens thinking 64K.
-        self.assertGreaterEqual(rd.MAX_OUTPUT_TOKENS, 32000)
+        # bawaan "high". Yang diuji: nilai yang benar-benar dikirim di request (review AI run 7 temuan 2).
+        sent = {}
+
+        def fake_post(url, headers, body, timeout):
+            sent.update(json.loads(body))
+            return 200, json.dumps({"choices": [{"message": {"content": "ok"}}]})
+
+        rd.call_model("ctx", "sys", "m", FAKE_KEY, post=fake_post)
+        self.assertGreaterEqual(sent["max_tokens"], 32000)
+
+    def test_prompt_explains_neutralised_markers(self):
+        # Review AI run 7: model membaca '‹‹‹' hasil netralisasi di diff sebagai kode asli → BLOCKER palsu.
+        prompt = (HERE / "prompt-deepseek.md").read_text(encoding="utf-8")
+        self.assertIn("‹‹‹", prompt)
+        self.assertIn("<<<", prompt)
 
     def test_request_sets_reasoning_effort(self):
         sent = {}
