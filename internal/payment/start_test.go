@@ -129,11 +129,20 @@ func TestTC003_1_StartPayment(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
+	got := checkPayment(t, rec, p.OrderID, 300000)
+	if n := e.count(t, "SELECT count(*) FROM payments WHERE order_id = $1 AND status = 'PENDING' AND amount = 300000 AND provider_ref = $2", p.OrderID, got.ProviderRef); n != 1 {
+		t.Fatalf("baris payments = %d", n)
+	}
+}
+
+// checkPayment memeriksa body Payment PENDING untuk order dengan jumlah want.
+func checkPayment(t *testing.T, rec *httptest.ResponseRecorder, orderID string, want int64) paymentJSON {
+	t.Helper()
 	var got paymentJSON
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != "PENDING" || got.OrderID != p.OrderID || got.Amount.Amount != 300000 || got.Amount.Currency != "IDR" {
+	if got.Status != "PENDING" || got.OrderID != orderID || got.Amount.Amount != want || got.Amount.Currency != "IDR" {
 		t.Fatalf("payment = %+v", got)
 	}
 	if !refPattern.MatchString(got.ProviderRef) {
@@ -142,9 +151,7 @@ func TestTC003_1_StartPayment(t *testing.T) {
 	if !strings.Contains(got.PayURL, ".invalid/") || !strings.HasSuffix(got.PayURL, got.ProviderRef) {
 		t.Fatalf("pay_url = %q", got.PayURL)
 	}
-	if n := e.count(t, "SELECT count(*) FROM payments WHERE order_id = $1 AND status = 'PENDING' AND amount = 300000 AND provider_ref = $2", p.OrderID, got.ProviderRef); n != 1 {
-		t.Fatalf("baris payments = %d", n)
-	}
+	return got
 }
 
 // TC-003-2 (AC-003-1): key sama → 201 dengan body identik, tetap satu pembayaran.
@@ -189,8 +196,7 @@ func TestTC003_3_OrderNotPayable(t *testing.T) {
 	}
 }
 
-// TC-003-4 (AC-003-2): pembayaran aktif → 409 PAYMENT_IN_PROGRESS; permintaan bersamaan dengan key berbeda →
-// tepat satu 201, sisanya 409, tanpa 5xx.
+// TC-003-4 (AC-003-2): pembayaran aktif → 409 PAYMENT_IN_PROGRESS.
 func TestTC003_4_PaymentInProgress(t *testing.T) {
 	e := newEnv(t)
 	p := e.placeOrder(t, "P-1", 1000, 1)
@@ -201,7 +207,11 @@ func TestTC003_4_PaymentInProgress(t *testing.T) {
 	if rec.Code != http.StatusConflict || errCode(t, rec) != "PAYMENT_IN_PROGRESS" {
 		t.Fatalf("kedua: %d %s", rec.Code, rec.Body.String())
 	}
+}
 
+// TC-003-4 (AC-003-2, konkurensi): permintaan bersamaan dengan key berbeda → tepat satu 201, sisanya 409.
+func TestTC003_4_ConcurrentStartsCreateOne(t *testing.T) {
+	e := newEnv(t)
 	q := e.placeOrder(t, "P-2", 1000, 1)
 	const n = 10
 	codes := make([]int, n)
