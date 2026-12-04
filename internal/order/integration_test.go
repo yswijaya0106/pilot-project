@@ -393,3 +393,54 @@ func TestTC002_25_StatusHistoryOnCreate(t *testing.T) {
 		t.Fatalf("riwayat: n=%d from=%v to=%s reason=%s err=%v", n, from, to, reason, err)
 	}
 }
+
+// Review keamanan T3 temuan 1: dua checkout bersamaan pada keranjang yang sama dengan key berbeda
+// tidak boleh deadlock; tepat satu 201 dan satu 409 CART_CHECKED_OUT, tanpa 5xx.
+func TestSameCartDifferentKeysConcurrently(t *testing.T) {
+	e := newEnv(t)
+	a := e.product(t, "P-A", 1000, 100)
+	for round := range 20 {
+		c := e.cartWith(t, map[string]int{a: 1})
+		res := make([]*httptest.ResponseRecorder, 2)
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for i := range res {
+			wg.Add(1)
+			go func() { defer wg.Done(); <-start; res[i] = e.checkout(c, fmt.Sprintf("double-click-%d", i), body) }()
+		}
+		close(start)
+		wg.Wait()
+		codes := map[int]int{res[0].Code: 1}
+		codes[res[1].Code]++
+		if codes[http.StatusCreated] != 1 || codes[http.StatusConflict] != 1 {
+			t.Fatalf("putaran %d: %d %s / %d %s", round, res[0].Code, res[0].Body.String(), res[1].Code, res[1].Body.String())
+		}
+	}
+}
+
+// Review keamanan T3 temuan 2: menunggu kunci stok terlalu lama → 503 UNAVAILABLE (aman diulang), bukan 500.
+func TestLockWaitReturns503(t *testing.T) {
+	e := newEnv(t)
+	a := e.product(t, "P-A", 1000, 10)
+	c := e.cartWith(t, map[string]int{a: 1})
+	ctx := context.Background()
+	holder, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(ctx) }()
+	if _, err := holder.Exec(ctx, "SELECT 1 FROM stock WHERE product_id = $1 FOR UPDATE", a); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	rec := e.checkout(c, "lock-wait-0001", body)
+	if rec.Code != http.StatusServiceUnavailable || errCode(rec) != "UNAVAILABLE" {
+		t.Fatalf("checkout saat stok terkunci: %d %s (setelah %s)", rec.Code, rec.Body.String(), time.Since(started))
+	}
+	if err := holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.checkout(c, "lock-wait-0001", body); rec.Code != http.StatusCreated {
+		t.Fatalf("ulang dengan key yang sama setelah kunci dilepas: %d %s", rec.Code, rec.Body.String())
+	}
+}

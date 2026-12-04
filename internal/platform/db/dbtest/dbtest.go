@@ -62,6 +62,7 @@ func NewSchema(t testing.TB) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("parse URL: %v", err)
 	}
+	db.ApplyRuntimeParams(cfg) // statement_timeout sama dengan produksi
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	cfg.MaxConns = 10 // sama dengan pool produksi agar uji konkurensi (TC-002-16) realistis
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

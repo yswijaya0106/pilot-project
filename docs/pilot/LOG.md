@@ -42,6 +42,8 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB, diambil dari jam sistem (`d
 | 34 | 2026-12-04 | 11:32 | 13:15 | Fitur 002 T1: migrasi 0002, kode error, decoder JSON, token Bearer | Agen (Opus) | 5 test merah (cb9fd7d) → hijau; trigger append-only, constraint keranjang/order/idempotency; 1 test lama dibuat bergantung pada jumlah file migrasi | Lint 0 issue (setelah 2 temuan: kompleksitas, De Morgan), test hijau, 20× berulang, coverage 90,3%, govulncheck bersih | tidak terukur |
 | 35 | 2026-12-04 | 11:40 | 13:18 | Merge PR #11 (002 T1) | PO | PR #11 di-merge | Waktu tunggu ±1 jam 38 menit (jeda di luar sesi) | — |
 | 36 | 2026-12-04 | 13:19 | 13:23 | Fitur 002 T2: modul keranjang | Agen (Opus) | Refactor validasi UUID ke `internal/platform/ids` (rule of three, commit terpisah); 15 test merah (b1aee05) → hijau pada percobaan pertama; contract test endpoint keranjang; 1 test kegagalan store ditambahkan untuk cabang error | Lint 0 issue, test hijau (`-race`, 20× berulang), coverage 89,9%, govulncheck bersih; binary: token tidak muncul di log | tidak terukur |
+| 37 | 2026-12-04 | 13:27 | 13:29 | Merge PR #12 (002 T2) | PO | PR #12 di-merge | Waktu tunggu ±2 menit | — |
+| 38 | 2026-12-04 | 13:30 | 13:37 | Fitur 002 T3: checkout (implementasi) | Agen (Opus) | 19 test merah (64c0637) → hijau; 2 kegagalan saat implementasi: (a) replay tidak identik karena `jsonb` menyusun ulang key → migrasi 0003 `bytea` (cacat desain plan, ditangkap TC-002-18), (b) data stok TC-002-21 salah di test → dibetulkan; 3 uji konkurensi stabil 20×; binary: replay identik, 0 data pribadi/token di log | Lint 0 issue, coverage 89,4%, govulncheck bersih; review subagent `security` berjalan | tidak terukur |
 
 ## Friksi standar
 

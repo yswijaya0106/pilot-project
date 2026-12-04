@@ -42,6 +42,9 @@ func TestTC002_22_InvalidCustomerData(t *testing.T) {
 		"nama kosong":            {func(in *CheckoutInput) { in.Customer.Name = "   " }, "customer.name"},
 		"nama 101 karakter":      {func(in *CheckoutInput) { in.Customer.Name = strings.Repeat("a", 101) }, "customer.name"},
 		"nama karakter kontrol":  {func(in *CheckoutInput) { in.Customer.Name = "Budi\nUji" }, "customer.name"},
+		"nama hanya zero-width":  {func(in *CheckoutInput) { in.Customer.Name = "\u200b" }, "customer.name"},
+		"alamat bidi override":   {func(in *CheckoutInput) { in.ShippingAddress = "Jl. Contoh \u202eNo. 1, Jakarta" }, "shipping_address"},
+		"nama BOM":               {func(in *CheckoutInput) { in.Customer.Name = "\ufeffBudi" }, "customer.name"},
 		"alamat 9 karakter":      {func(in *CheckoutInput) { in.ShippingAddress = "Jl. Pndk" }, "shipping_address"},
 		"alamat 501 karakter":    {func(in *CheckoutInput) { in.ShippingAddress = strings.Repeat("a", 501) }, "shipping_address"},
 	}
@@ -96,8 +99,9 @@ func TestRequestHash(t *testing.T) {
 
 func TestCustomerNeverPrintsPersonalData(t *testing.T) {
 	c := validInput().Customer
-	for _, s := range []string{c.String(), c.LogValue().String()} {
-		if strings.Contains(s, "Budi") || strings.Contains(s, "example.test") || strings.Contains(s, "0812") {
+	in := validInput()
+	for _, s := range []string{c.String(), c.LogValue().String(), in.String(), in.LogValue().String()} {
+		if strings.Contains(s, "Budi") || strings.Contains(s, "example.test") || strings.Contains(s, "0812") || strings.Contains(s, "Contoh") {
 			t.Fatalf("Customer tercetak: %q", s)
 		}
 	}
