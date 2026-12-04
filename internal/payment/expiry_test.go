@@ -493,3 +493,24 @@ func TestExpiryTerminatesWhenFullBatchSkipped(t *testing.T) {
 	}
 	<-released
 }
+
+// TC-003-22 (AC-003-14): 1.000 order kedaluwarsa (50 produk) habis dalam satu putaran ≤ 5 detik.
+func TestTC003_22_ExpiryPerformance(t *testing.T) {
+	e := newEnv(t)
+	for i := range 50 {
+		e.seedOrders(t, e.product(t, fmt.Sprintf("PERF-%02d", i), 1000), 20, 1, time.Now().Add(-time.Minute))
+	}
+	began := time.Now()
+	stats, err := e.svc.ExpireOnce(context.Background())
+	elapsed := time.Since(began)
+	if err != nil || stats.Expired != 1000 || len(stats.Skipped) != 0 {
+		t.Fatalf("ExpireOnce = expired %d, skipped %d, err %v", stats.Expired, len(stats.Skipped), err)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("1.000 order butuh %v, batas 5 s", elapsed)
+	}
+	t.Logf("1.000 order kedaluwarsa dalam %v", elapsed)
+	if n := e.count(t, "SELECT count(*) FROM orders WHERE status = 'EXPIRED'"); n != 1000 {
+		t.Fatalf("EXPIRED = %d", n)
+	}
+}
