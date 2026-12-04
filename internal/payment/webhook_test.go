@@ -162,6 +162,12 @@ func TestTC003_10_AmountOrCurrencyMismatch(t *testing.T) {
 		if r := e.eventResult(t, ev.EventID); r != "MISMATCH" {
 			t.Errorf("result = %s", r)
 		}
+		// Review security T3 temuan 2: jumlah & mata uang yang benar-benar dibayar tercatat untuk CS (refund).
+		var amt int64
+		var cur string
+		if err := e.pool.QueryRow(context.Background(), "SELECT amount, currency FROM webhook_events WHERE event_id = $1", ev.EventID).Scan(&amt, &cur); err != nil || amt != ev.Amount || cur != ev.Currency {
+			t.Errorf("webhook_events amount/currency = %d %s (%v), ingin %d %s", amt, cur, err, ev.Amount, ev.Currency)
+		}
 	}
 }
 
@@ -328,6 +334,13 @@ func TestTC003_23_InvalidWebhookBody(t *testing.T) {
 		"event_id kosong":   []byte(`{"event_id":"","provider_ref":"` + ref + `","status":"PAID","amount":1000,"currency":"IDR"}`),
 		"bukan JSON":        []byte(`bukan json`),
 		"dua objek":         []byte(`{"event_id":"a","provider_ref":"b","status":"PAID","amount":1,"currency":"IDR"}{}`),
+		// Review security T3 temuan 1: NUL ditolak PostgreSQL (22021) → dulu 500 permanen; karakter kontrol → 400.
+		"event_id NUL":     []byte(`{"event_id":"evt-\u0000x","provider_ref":"` + ref + `","status":"PAID","amount":1000,"currency":"IDR"}`),
+		"provider_ref NUL": []byte(`{"event_id":"evt-y","provider_ref":"fp_\u0000","status":"PAID","amount":1000,"currency":"IDR"}`),
+		"currency kontrol": []byte(`{"event_id":"evt-z","provider_ref":"` + ref + `","status":"PAID","amount":1000,"currency":"ID\n"}`),
+		// Saran 1: key duplikat / huruf beda tidak boleh diterima (additionalProperties: false, parser differential).
+		"key huruf besar": []byte(`{"EVENT_ID":"evt-u","provider_ref":"` + ref + `","status":"PAID","amount":1000,"currency":"IDR"}`),
+		"key duplikat":    []byte(`{"event_id":"evt-d","provider_ref":"` + ref + `","status":"PAID","amount":1,"amount":1000,"currency":"IDR"}`),
 	}
 	for name, b := range bodies {
 		rec := e.hook(b, "", context.Background())
@@ -409,5 +422,49 @@ func TestWebhookWaitsForOrderLockOnEveryPath(t *testing.T) {
 	}
 	if s := e.snap(t, p, ref); s.PaymentStatus != "PENDING" || s.Events != 0 {
 		t.Fatalf("keadaan berubah saat order dikunci: %+v", s)
+	}
+}
+
+// Review security T3 temuan 1 & saran 2–4: jalur error tetap tepat satu baris log "webhook" (tanpa "request failed"
+// tambahan); 401 tidak mencatat event_id dari body yang belum terverifikasi; parse gagal setelah tanda tangan valid
+// berlabel verified=true; jumlah dicatat di log untuk mismatch.
+func TestWebhookErrorPathsLogOnce(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "A", 1000, 2)
+	_, ref2 := e.pending(t, "B", 1000, 1)
+	// reserved 0 padahal order memesan 2: Sell melanggar CHECK reserved ≥ 0 → error internal (bukan kunci).
+	if _, err := e.pool.Exec(context.Background(), "UPDATE stock SET reserved = 0 WHERE product_id = $1", p.ProductID); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	log, err := logging.New(&buf, "info", "pilot-order", "test", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := logging.WithLogger(context.Background(), log)
+	failing, _ := json.Marshal(event{"evt-err", ref, "PAID", 2000, "IDR"})
+	forged, _ := json.Marshal(event{"evt-palsu-penyerang", ref, "PAID", 2000, "IDR"})
+	mismatch, _ := json.Marshal(event{"evt-mm", ref2, "PAID", 777, "IDR"})
+	r1 := e.hook(failing, "", ctx)
+	r2 := e.hook(forged, strings.Repeat("b", 64), ctx)
+	r3 := e.hook([]byte(`{"event_id":"evt-parse"}`), "", ctx)
+	r4 := e.hook(mismatch, "", ctx)
+	if r1.Code != http.StatusInternalServerError || r2.Code != 401 || r3.Code != 400 || r4.Code != 200 {
+		t.Fatalf("status = %d %d %d %d", r1.Code, r2.Code, r3.Code, r4.Code)
+	}
+	checkWebhookLog(t, buf.String(), []string{"error", "invalid_signature", "invalid", "mismatch"})
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	var m [4]map[string]any
+	for i := range m {
+		_ = json.Unmarshal([]byte(lines[i]), &m[i])
+	}
+	if strings.Contains(lines[1], "evt-palsu-penyerang") {
+		t.Errorf("event_id belum terverifikasi masuk log: %s", lines[1])
+	}
+	if m[2]["verified"] != true || m[1]["verified"] != false {
+		t.Errorf("label verified salah: %s / %s", lines[1], lines[2])
+	}
+	if m[3]["amount"] != float64(777) || m[3]["currency"] != "IDR" {
+		t.Errorf("log mismatch tanpa jumlah dibayar: %s", lines[3])
 	}
 }

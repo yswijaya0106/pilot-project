@@ -374,3 +374,13 @@ func TestMigration0004_PaymentConstraints(t *testing.T) {
 	checkViolation(t, pool, "idempotency COMPLETED tanpa body", "INSERT INTO idempotency_keys (cart_id, key, request_hash, status) VALUES ('"+cartID+"', 'kunci-0001', sha256('x'), 'COMPLETED')")
 	checkViolation(t, pool, "result webhook tidak dikenal", "INSERT INTO webhook_events (event_id, result) VALUES ('evt-2', 'processd')")
 }
+
+// Review security T3 temuan 2: webhook_events menyimpan jumlah & mata uang dari event (untuk refund CS).
+func TestMigration0005_WebhookAmount(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, "INSERT INTO webhook_events (event_id, result, amount, currency) VALUES ('evt-a', 'MISMATCH', 299999, 'IDR')"); err != nil {
+		t.Fatalf("kolom amount/currency: %v", err)
+	}
+	checkViolation(t, pool, "amount negatif", "INSERT INTO webhook_events (event_id, result, amount, currency) VALUES ('evt-b', 'MISMATCH', -1, 'IDR')")
+}
