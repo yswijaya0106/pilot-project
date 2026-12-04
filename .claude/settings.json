@@ -1,0 +1,34 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(make test)",
+      "Bash(make lint)",
+      "Bash(make build)",
+      "Bash(go test *)",
+      "Bash(go vet *)",
+      "Bash(gofmt *)",
+      "Bash(git status)", "Bash(git diff *)", "Bash(git log *)", "Bash(git commit *)"
+    ],
+    "deny": [
+      "Bash(git push --force *)", "Bash(git push -f *)",
+      "Bash(git push origin main *)",
+      "Bash(gh pr merge *)",
+      "Read(./.env)", "Read(./.env.local)", "Read(./.env.development)", "Read(./.env.staging)", "Read(./.env.production)", "Read(**/secrets/**)"
+    ]
+  },
+  "cleanupPeriodDays": 14,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": ".claude/hooks/block-dangerous.sh" }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [{ "type": "command", "command": ".claude/hooks/format.sh" }]
+      }
+    ]
+  }
+}
