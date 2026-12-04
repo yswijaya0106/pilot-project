@@ -53,6 +53,8 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB, diambil dari jam sistem (`d
 | 45 | 2026-12-04 | 13:57 | 14:09 | Merge PR #15 (002 T5) | PO | PR #15 di-merge; tanpa komentar UAT | Waktu tunggu 12 menit | — |
 | 46 | 2026-12-04 | 14:09 | 14:10 | UAT ringan fitur 002 (G8) | PO | Ditanyakan langsung di sesi: "Terima hasil eksekusi agen" (C1–C9 dijalankan agen, semua sesuai) | Fitur 002 selesai; UAT tanpa eksekusi manusia, dicatat apa adanya | — |
 | 47 | 2026-12-04 | 14:10 | 14:14 | Ringkasan pilot fitur 002 + koreksi log | Agen (Opus) | docs/pilot/RINGKASAN-002.md; waktu diambil dari timestamp git/GitHub; 5 baris log dikoreksi | Menunggu review PO | tidak terukur |
+| 48 | 2026-12-04 | 14:15 | 14:33 | Standar v1.17 (19 friksi) + penerbitan | Agen (Opus) + PO | Disiapkan di atas v1.16 sesi lain (koordinasi lewat pesan antar-sesi); PR #17 salinan repo; Inggris terbit di JL4u…, Indonesia terbit di link asli 1yEAgq… (akun connector pemiliknya) | Fitur 003 diukur terhadap v1.17 | tidak terukur |
+| 49 | 2026-12-04 | 14:44 | 15:00 | Fitur 003: spec, G1, plan + ADR 0003 + kontrak, test-cases, tasks, review plan, G2 | Agen (Opus) + PO | 9 REQ, 14 AC, 26 TC, 5 tugas; 4 gerbang dokumen dijawab di sesi (v1.17 aturan 3) dalam satu putaran dokumen; kontrak tervalidasi otomatis saat ditulis (v1.17 G2); celah LLD (webhook PAID untuk pembayaran EXPIRED) ditemukan saat menyusun TC-003-13 dan dikoreksi sebelum implementasi | Menunggu merge PR dokumen | tidak terukur |
 
 ## Friksi standar
 
