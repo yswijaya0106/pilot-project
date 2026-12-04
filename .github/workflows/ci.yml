@@ -31,6 +31,8 @@ jobs:
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         if: hashFiles('go.mod') != ''
         with: { version: v2.15.0 }
+      - name: test skrip agen review (isolasi token, batas konteks, sensor secret)
+        run: python3 -m unittest discover -s scripts/ci/ai-review -p 'test_*.py' -v
 
   test:
     runs-on: ubuntu-latest
