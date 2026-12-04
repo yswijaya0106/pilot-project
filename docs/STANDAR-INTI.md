@@ -1,4 +1,4 @@
-# Standar Inti — Pengembangan Aplikasi Berbasis AI Agent (v1.17)
+# Standar Inti — Pengembangan Aplikasi Berbasis AI Agent (v1.18)
 
 > Ringkasan **wajib** dari `STANDAR-PENGEMBANGAN-APLIKASI.md`. Dimuat agen dan developer setiap
 > sesi (dirujuk dari `CLAUDE.md`). Detail, alasan, dan template ada di dokumen lengkap: buka
@@ -54,6 +54,8 @@ Test (§7.2):
   nightly integration/performa/mutation, sebelum rilis E2E + DAST + regresi manual.
 - Mutu: satu perilaku per test, uji perilaku publik, mock hanya di batas I/O, deterministik
   (jam/timezone/random di-inject), bug fix diawali test reproduksi, assertion spesifik.
+- Properti kritis (urutan kunci, idempotensi, otorisasi, timeout → 503, transisi uang/stok): PR memuat bukti
+  uji mutasi (rusak implementasi → test merah); test konkurensi membuktikan setiap cabang balapan terjadi.
 - **Integritas: dilarang menghapus, men-skip, atau melonggarkan test / nilai harapan / threshold
   coverage supaya hijau.** Bila test lama memang salah, berhenti dan jelaskan; reviewer manusia memutuskan.
 - Diff coverage PR ≥ target constitution; coverage total tidak boleh turun. Diukur lintas paket; parameter runtime test (timeout, pool) sama dengan produksi.
@@ -123,7 +125,7 @@ Test (§7.2):
 
 - Merge ke branch terlindungi, push langsung/force push, deploy produksi, memegang credential
   produksi. (Ditegakkan protected branch + token berhak minimal; `deny`/hook hanya lapisan tambahan.)
-- Commit secret; membaca `.env` dan file rahasia; mengirim data pelanggan asli ke model atau test.
+- Commit secret (secret uji: berentropi rendah; secret scan lokal sebelum commit); membaca `.env` dan file rahasia; mengirim data pelanggan asli ke model atau test.
 - Menonaktifkan, melewati, atau melonggarkan test, kecuali karantina/perubahan yang disetujui manusia.
 - Menambah/menaikkan dependency tanpa alasan tertulis dan approval tech lead; memasang MCP
   server/plugin di luar daftar yang disetujui.

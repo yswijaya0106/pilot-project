@@ -1,6 +1,6 @@
 # Standar Pengembangan Aplikasi Berbasis AI Agent
 
-> **Versi:** 1.17 · **Berlaku sejak:** 2026-12-02 · **Pemilik:** tech lead tim yang mengadopsi standar ini (tulis namanya di salinan repo)
+> **Versi:** 1.18 · **Berlaku sejak:** 2026-12-02 · **Pemilik:** tech lead tim yang mengadopsi standar ini (tulis namanya di salinan repo)
 > **Lokasi di repo:** `docs/STANDAR-PENGEMBANGAN-APLIKASI.md` (dokumen lengkap) + `docs/STANDAR-INTI.md` (ringkasan wajib, dirujuk dari `CLAUDE.md`)
 
 Dokumen ini adalah **acuan wajib** untuk setiap aplikasi, service, dan microservice yang dikembangkan tim, dari BRD/SRS sampai operasi. Tujuannya tiga: **efektif** (yang dibangun sesuai BRD, SRS, dan desain detail), **efisien** (hemat memori, CPU, storage, jaringan, koneksi database, dan baris kode), serta **hemat token** saat memakai agen AI. Semua developer dan semua agen AI (Claude Code, subagent, Claude di CI) mengikuti standar ini. Bila ada konflik, urutan prioritasnya: **constitution proyek → dokumen ini → kebiasaan tim**.
@@ -15,6 +15,7 @@ Dokumen ini adalah **acuan wajib** untuk setiap aplikasi, service, dan microserv
 
 | Versi | Tanggal | Ringkasan perubahan |
 |---|---|---|
+| 1.18 | 2026-12-04 | Hasil pilot fitur Besar kedua (003, diukur terhadap v1.17; total 21 friksi; 12.20): bukti uji mutasi manual untuk properti kritis, lapis pengaman kedua diuji terpisah, dan test konkurensi membuktikan setiap cabang balapan (7.2); secret uji berentropi rendah dan secret scan lokal sebelum commit (8) |
 | 1.17 | 2026-12-04 | Hasil pilot rollout tahap 1 (dry-run fitur Sedang dan Besar, 19 friksi; 12.20): keputusan gerbang ditanyakan di kanal interaktif, checkbox PR tidak dihitung (3); review subagent konteks bersih wajib untuk tingkat Besar di semua profil (G6, 12.14); ketentuan tim satu orang dan merge tetap tindakan manusia (12.14); `[DEFAULT]` untuk butir non-blocking (G1, 11.0, 12.3); kontrak OpenAPI divalidasi otomatis sejak fase 3 (G2, 7.2); parameter runtime test integrasi sama dengan produksi dan metode coverage lintas paket (7.2); aturan PR bertumpuk (6.1); repo publik dan identitas bot untuk agen lokal (8); metrik waktu otomatis dari git/Git hosting (9); pola agen review GitHub (12.10); pekerjaan pendukung di plan (12.4); CI fase 0 bersyarat (11.1) |
 | 1.16 | 2026-12-04 | Parameter harness (4.6.1): pengaturan dengan nilai awal (konteks, ukuran tugas, otonomi, batas run, model, tool, umpan balik, orkestrasi, status multi-sesi, isolasi), indikator benar/efektif/efisien beserta target, dan tabel gejala → penyebab → tindakan; bagian Parameter di template `HARNESS.md` (12.24) |
 | 1.15 | 2026-12-04 | Harness agen (4.6): peta komponen harness, delapan aturan H1–H8 (harness sebagai kode, versi harness, eval setiap perubahan, umpan balik mesin sebelum instruksi, konteks stabil, hak minimal per peran, override pribadi tidak melonggarkan, harness bisa diamati), dan aturan tugas multi-sesi (progress file, ritual awal sesi, satu tugas per sesi, commit checkpoint, status maju hanya dengan bukti, lingkungan siap pakai); template `progress.md` (12.23) dan `.claude/HARNESS.md` (12.24); baris di tabel 4, struktur repo (6), metrik harness (9), checklist PR (12.9), dan `CLAUDE.md` (12.1) |
@@ -717,6 +718,8 @@ Target crash-free users dan ANR ditetapkan di constitution (12.2, prinsip 6). At
 - Deterministik: jam, timezone, random, dan ID di-inject; tanpa `sleep`, tanpa ketergantungan urutan test.
 - Setiap bug fix diawali test yang mereproduksi bug (merah sebelum fix, hijau sesudahnya).
 - Assertion spesifik (nilai, state, pesan), bukan sekadar "tidak error".
+- **Properti kritis** (urutan kunci/deadlock, idempotensi, otorisasi, pemetaan timeout → 503, transisi uang dan stok): PR menyertakan **bukti uji mutasi manual**. Implementasi dirusak sementara (hapus kunci, klausa, atau pemeriksaan), lalu test yang diklaim menjaganya harus merah. Catat mutasi dan test yang menangkapnya di PR. Mutasi yang lolos berarti test kurang, bukan kode benar. Lapis pengaman kedua (constraint DB, index unik) diuji terpisah, karena ia bisa menutupi hilangnya lapis pertama.
+- **Test konkurensi** membuktikan setiap cabang balapan benar-benar terjadi (hitung hasil per cabang dan assert > 0, atau paksa interleaving dengan transaksi penahan), bukan hanya invarian akhir. Tanpa itu satu pihak bisa selalu menang dan balapan teruji secara vakum. Uji mutasi tidak menggantikan review subagent: celah ketahanan (kontensi dengan jalur lain, data rusak) hanya terlihat lewat probe skenario.
 
 **Integritas test (guardrail agen):** agen **dilarang** menghapus test, menambah `skip`, melonggarkan assertion, mengganti nilai harapan, atau menurunkan threshold coverage supaya hijau. Bila test yang ada memang salah atau perilaku sengaja berubah, agen berhenti dan menjelaskan alasannya; perubahan test lama harus disebut eksplisit di deskripsi PR dan disetujui reviewer manusia.
 
@@ -820,7 +823,7 @@ Agen menulis dan memelihara script E2E untuk test case `Auto-E2E`, CI menjalanka
 - **Isolasi:** satu agen per worktree/branch; tidak boleh menyentuh repo lain.
 - **Larangan merge ditegakkan teknis, bukan hanya tertulis:** branch terlindungi hanya bisa di-merge oleh maintainer, wajib pipeline hijau dan approval; push langsung dan force push diblokir di GitHub/GitLab. Token yang dipakai agen (lokal, CI, MCP) tidak punya hak merge atau push ke branch terlindungi. Aturan `deny` di `settings.json` (12.7) hanyalah lapisan tambahan.
 - **Permission:** mode default meminta izin; allowlist hanya perintah aman (test, lint, `git commit`). Mode tanpa konfirmasi hanya di container sandbox tanpa akses jaringan produksi.
-- **Secrets:** tidak ada credential di repo, `CLAUDE.md`, atau `.mcp.json`.
+- **Secrets:** tidak ada credential di repo, `CLAUDE.md`, atau `.mcp.json`. Secret uji di repo berentropi rendah atau dibangkitkan saat test (mis. `strings.Repeat("x", 40)`), bukan string acak yang menyerupai kunci. Secret scan juga dijalankan lokal (hook pre-commit, atau hook `PreToolUse` sebelum `git commit`), bukan hanya di CI: temuan setelah push di repo publik memaksa penyusunan ulang riwayat.
 - **Repo publik:** tidak ada data pribadi asli, nama organisasi nyata, atau secret di commit, issue, dan PR; identitas commit memakai alamat noreply Git hosting.
 - **Batas percobaan:** 3 kali gagal pada tugas yang sama → tandai `blocked` dan eskalasi ke manusia.
 - **Integritas test:** agen tidak boleh membuat test hijau dengan menghapus, men-skip, atau melonggarkan test (detail di 7.2). Karantina test flaky yang disetujui manusia dengan tiket, pemilik, dan tenggat (7.2) bukan pelanggaran; yang dilarang adalah skip tanpa ketiganya.
@@ -1733,6 +1736,9 @@ Setiap review atau evaluasi terhadap standar ini dicatat di sini beserta putusan
 | 1.17 | F6, F18, F5: repo publik; agen menulis ke GitHub dengan identitas PO; sumber versi Claude Code yang di-pin | Diterima | 8 |
 | 1.17 | F19: log waktu tulisan agen salah di 5 baris | Diterima | 9 |
 | 1.17 | F2, F3, F4, F8: template agen review hanya GitLab; template `CLAUDE.md` dan CI untuk proyek baru; pekerjaan pendukung di plan | Diterima | 12.10, 12.1, 11.1, 12.4 |
+| 1.18 | Pilot fitur 003 (Besar) diukur terhadap v1.17: 6/6 keputusan gerbang dijawab di sesi, review subagent di 4/4 tugas kode menemukan 10 masalah perlu perbaikan (0 salah), tanpa PR bertumpuk walau satu PR tertunda 2 j 25 m | Aturan 1.17 dipertahankan | 3, G6, 6.1, 9 |
+| 1.18 | F20: test properti kritis (urutan kunci, `lock_timeout`, kunci order) lolos walau implementasinya dirusak; test balapan job/webhook lolos secara vakum (satu pihak selalu menang) | Diterima | 7.2 |
+| 1.18 | F21: secret uji sintetis yang menyerupai kunci baru tertangkap secret scan CI setelah push; riwayat PR disusun ulang | Diterima | 8 |
 
 ### 12.21 Skill logging `.claude/skills/logging/SKILL.md`
 

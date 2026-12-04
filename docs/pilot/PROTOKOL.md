@@ -35,3 +35,4 @@ dengan pencatatan waktu, gerbang, dan friksi. Hasilnya menjadi masukan untuk log
 ## Versi standar yang diukur
 - Fitur 001 dan 002: v1.14 (salinan di repo saat itu).
 - Mulai fitur 003: v1.17 (memuat 19 friksi dari fitur 001–002; 12.20). Perbandingan 002 → 003 menunjukkan efek revisi.
+- Setelah fitur 003: v1.18 (F20 bukti uji mutasi dan cabang balapan; F21 secret uji berentropi rendah dan secret scan lokal). Fitur berikutnya diukur terhadap v1.18.
