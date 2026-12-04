@@ -23,7 +23,8 @@ type fakeExpirer struct {
 
 func (f *fakeExpirer) ExpireOnce(context.Context) (payment.ExpiryStats, error) {
 	f.calls.Add(1)
-	return payment.ExpiryStats{Expired: 2, KeysDeleted: 1}, f.err
+	return payment.ExpiryStats{Expired: 2, KeysDeleted: 1,
+		Skipped: []payment.Skip{{OrderID: "11111111-1111-1111-1111-111111111111", Reason: "stock_busy"}}}, f.err
 }
 
 // Job berjalan tiap interval, mencatat metrik, dan berhenti saat context dibatalkan (ADR 0003).
@@ -79,5 +80,32 @@ func TestJobSurvivesErrors(t *testing.T) {
 	<-done // buf hanya dibaca setelah job berhenti menulis (data race di -race)
 	if f.calls.Load() < 3 || !strings.Contains(buf.String(), `"msg":"expiry job failed"`) {
 		t.Fatalf("calls %d, log %s", f.calls.Load(), buf.String())
+	}
+}
+
+// Review security T4 temuan 2: order yang dilewati dan putaran gagal terlihat di metrik (untuk alert) dan log.
+func TestJobReportsSkipsAndErrors(t *testing.T) {
+	f := &fakeExpirer{err: errors.New("db sibuk")}
+	reg := prometheus.NewRegistry()
+	var buf bytes.Buffer
+	log, _ := logging.New(&buf, "info", "pilot-order", "test", "test")
+	ctx, cancel := context.WithCancel(logging.WithLogger(context.Background(), log))
+	j := payment.NewJob(f, 5*time.Millisecond, reg)
+	done := make(chan struct{})
+	go func() { j.Run(ctx); close(done) }()
+	for f.calls.Load() < 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	n := float64(f.calls.Load())
+	if got := testutil.ToFloat64(j.Skipped().WithLabelValues("stock_busy")); got != n {
+		t.Errorf("expiry_job_skipped_total{stock_busy} = %v, ingin %v", got, n)
+	}
+	if got := testutil.ToFloat64(j.Errors()); got != n {
+		t.Errorf("expiry_job_errors_total = %v, ingin %v", got, n)
+	}
+	if !strings.Contains(buf.String(), `"msg":"expiry job skipped orders"`) || !strings.Contains(buf.String(), "11111111-1111-1111-1111-111111111111") {
+		t.Errorf("log order yang dilewati tidak ada: %s", buf.String())
 	}
 }

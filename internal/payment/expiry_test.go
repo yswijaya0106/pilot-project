@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -143,13 +144,21 @@ func TestTC003_17_ConcurrentJobs(t *testing.T) {
 // TC-003-18 (AC-003-11): webhook PAID bersamaan dengan job untuk 50 order yang tepat kedaluwarsa, 10 putaran →
 // setiap order tepat satu status akhir (PAID+PAID, atau EXPIRED+PAID_LATE), stok konsisten, tanpa deadlock/5xx.
 func TestTC003_18_WebhookRacesJob(t *testing.T) {
+	var paid, late int
 	for round := range 10 {
 		// Subtest per putaran: pool DB-nya ditutup di akhir putaran (10 pool sekaligus menghabiskan max_connections).
-		t.Run(fmt.Sprintf("putaran-%d", round), func(t *testing.T) { raceRound(t, round) })
+		t.Run(fmt.Sprintf("putaran-%d", round), func(t *testing.T) {
+			p, l := raceRound(t, round)
+			paid, late = paid+p, late+l
+		})
+	}
+	// Review security T4 saran 2: kedua cabang balapan harus benar-benar terjadi, bukan lolos secara vakum.
+	if paid == 0 || late == 0 {
+		t.Fatalf("interleaving tidak teruji: PAID %d, PAID_LATE %d dalam 10 putaran", paid, late)
 	}
 }
 
-func raceRound(t *testing.T, round int) {
+func raceRound(t *testing.T, round int) (paid, late int) {
 	e := newEnv(t)
 	pid := e.product(t, "RACE", 1000)
 	orders := e.seedOrders(t, pid, 50, 1, time.Now().Add(-time.Millisecond))
@@ -177,8 +186,8 @@ func raceRound(t *testing.T, round int) {
 	if _, err := e.svc.ExpireOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	paid := e.count(t, `SELECT count(*) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.status = 'PAID' AND p.status = 'PAID'`)
-	late := e.count(t, `SELECT count(*) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.status = 'EXPIRED' AND p.status = 'PAID_LATE'`)
+	paid = e.count(t, `SELECT count(*) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.status = 'PAID' AND p.status = 'PAID'`)
+	late = e.count(t, `SELECT count(*) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.status = 'EXPIRED' AND p.status = 'PAID_LATE'`)
 	if paid+late != 50 {
 		t.Fatalf("putaran %d: PAID %d + PAID_LATE %d ≠ 50", round, paid, late)
 	}
@@ -186,6 +195,7 @@ func raceRound(t *testing.T, round int) {
 	if onHand != onHand0-paid || reserved != reserved0-50 {
 		t.Fatalf("putaran %d: stok (%d,%d) → (%d,%d), paid %d", round, onHand0, reserved0, onHand, reserved, paid)
 	}
+	return paid, late
 }
 
 // TC-003-20 (AC-003-13): hanya respons idempotency berumur > 24 jam yang dihapus.
@@ -267,5 +277,139 @@ func TestExpiryKeepsFinalPayments(t *testing.T) {
 	if n := e.count(t, `SELECT count(*) FROM orders o JOIN payments p ON p.order_id = o.id
 		WHERE o.id = $1 AND o.status = 'EXPIRED' AND p.status = 'FAILED'`, o.OrderID); n != 1 {
 		t.Fatal("pembayaran FAILED ikut diubah atau order tidak EXPIRED")
+	}
+}
+
+// lockStock memegang kunci baris stok produk di transaksi lain (seperti checkout) selama hold.
+func (e env) lockStock(t *testing.T, pid string, hold time.Duration) <-chan struct{} {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM stock WHERE product_id = $1 FOR UPDATE", pid); err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan struct{})
+	go func() {
+		time.Sleep(hold)
+		_ = tx.Rollback(ctx)
+		close(released)
+	}()
+	return released
+}
+
+// Review security T4 temuan 1 & 3: stok sibuk (checkout) tidak menghentikan putaran: order produk itu dilewati,
+// order lain tetap kedaluwarsa, pembersihan tetap jalan, dan job tidak menunggu kunci stok.
+func TestExpiryContinuesWhenStockBusy(t *testing.T) {
+	e := newEnv(t)
+	hot, cold := e.product(t, "HOT", 100), e.product(t, "COLD", 100)
+	hotOrder := e.seedOrders(t, hot, 1, 1, time.Now().Add(-2*time.Minute))[0] // tertua
+	coldOrder := e.seedOrders(t, cold, 1, 1, time.Now().Add(-time.Minute))[0]
+	e.placeOrder(t, "P-KEY", 1000, 1) // satu key idempotency (checkout)
+	if _, err := e.pool.Exec(context.Background(), "UPDATE idempotency_keys SET created_at = now() - interval '25 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	released := e.lockStock(t, hot, 2*time.Second)
+	began := time.Now()
+	stats, err := e.svc.ExpireOnce(context.Background())
+	elapsed := time.Since(began)
+	if err != nil || stats.Expired != 1 || stats.KeysDeleted != 1 || len(stats.Skipped) != 1 {
+		t.Fatalf("ExpireOnce = %+v, %v", stats, err)
+	}
+	if s := stats.Skipped[0]; s.OrderID != hotOrder.OrderID || s.Reason != "stock_busy" {
+		t.Fatalf("skipped = %+v", s)
+	}
+	if elapsed > 300*time.Millisecond {
+		t.Fatalf("job menunggu kunci stok %v", elapsed)
+	}
+	if n := e.count(t, "SELECT count(*) FROM orders WHERE id = $1 AND status = 'EXPIRED'", coldOrder.OrderID); n != 1 {
+		t.Fatal("order produk lain tidak kedaluwarsa")
+	}
+	<-released
+	if stats, err := e.svc.ExpireOnce(context.Background()); err != nil || stats.Expired != 1 {
+		t.Fatalf("setelah stok bebas: %+v, %v", stats, err)
+	}
+}
+
+// Review security T4 temuan 2: order yang stoknya tidak bisa dilepas (reserved bergeser) dikarantina tiap putaran,
+// bukan memblokir order lain selamanya.
+func TestExpiryQuarantinesInconsistentStock(t *testing.T) {
+	e := newEnv(t)
+	bad, good := e.product(t, "BAD", 100), e.product(t, "GOOD", 100)
+	badOrder := e.seedOrders(t, bad, 1, 2, time.Now().Add(-2*time.Minute))[0]
+	goodOrder := e.seedOrders(t, good, 1, 2, time.Now().Add(-time.Minute))[0]
+	if _, err := e.pool.Exec(context.Background(), "UPDATE stock SET reserved = 0 WHERE product_id = $1", bad); err != nil {
+		t.Fatal(err)
+	}
+	for round := range 2 {
+		stats, err := e.svc.ExpireOnce(context.Background())
+		if err != nil || len(stats.Skipped) != 1 || stats.Skipped[0].OrderID != badOrder.OrderID || stats.Skipped[0].Reason != "stock_inconsistent" {
+			t.Fatalf("putaran %d: %+v, %v", round, stats, err)
+		}
+	}
+	if n := e.count(t, "SELECT count(*) FROM orders WHERE id = $1 AND status = 'EXPIRED'", goodOrder.OrderID); n != 1 {
+		t.Fatal("order baik terblokir order rusak")
+	}
+	if n := e.count(t, "SELECT count(*) FROM orders WHERE id = $1 AND status = 'PENDING_PAYMENT'", badOrder.OrderID); n != 1 {
+		t.Fatal("order rusak berubah")
+	}
+}
+
+// Review security T4 temuan 3: webhook PAID yang tiba saat job berjalan di tengah kontensi stok checkout → 200
+// (AC-003-11: tanpa 5xx); job tidak memegang kunci order sambil menunggu stok.
+func TestWebhookNotBlockedByJobDuringStockContention(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "XY", 1000, 1)
+	if _, err := e.pool.Exec(context.Background(), "UPDATE orders SET expires_at = now() - interval '1 second' WHERE id = $1", p.OrderID); err != nil {
+		t.Fatal(err)
+	}
+	released := e.lockStock(t, p.ProductID, 400*time.Millisecond)
+	jobDone := make(chan struct{})
+	go func() {
+		defer close(jobDone)
+		if _, err := e.svc.ExpireOnce(context.Background()); err != nil {
+			t.Errorf("job: %v", err)
+		}
+	}()
+	time.Sleep(30 * time.Millisecond)
+	rec := e.send(t, event{"evt-kontensi", ref, "PAID", 1000, "IDR"})
+	<-jobDone
+	<-released
+	if rec.Code != http.StatusOK {
+		t.Fatalf("webhook saat job + kontensi stok: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Review security T4 temuan 1 & saran 5: batch gagal (kunci di luar protokol) → gagal cepat lewat lock_timeout,
+// pembersihan idempotency tetap jalan, error memuat SQLSTATE untuk diagnosis.
+func TestExpiryBatchErrorStillCleansUpFast(t *testing.T) {
+	e := newEnv(t)
+	pid := e.product(t, "EXP", 100)
+	o := e.seedOrders(t, pid, 1, 1, time.Now().Add(-time.Minute))[0]
+	e.placeOrder(t, "P-KEY", 1000, 1)
+	ctx := context.Background()
+	if _, err := e.pool.Exec(ctx, "UPDATE idempotency_keys SET created_at = now() - interval '25 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM payments WHERE provider_ref = $1 FOR UPDATE", o.Ref); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	stats, err := e.svc.ExpireOnce(ctx)
+	if err == nil || !strings.Contains(err.Error(), "55P03") {
+		t.Fatalf("err = %v, ingin lock_timeout dengan SQLSTATE", err)
+	}
+	if d := time.Since(began); d >= 900*time.Millisecond {
+		t.Fatalf("menunggu %v: lock_timeout tidak berlaku", d)
+	}
+	if stats.KeysDeleted != 1 {
+		t.Fatalf("pembersihan tidak jalan saat expiry gagal: %+v", stats)
 	}
 }
