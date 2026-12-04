@@ -41,11 +41,17 @@ class ModelChoice(unittest.TestCase):
                      "CLAUDE.md", ".claude/agents/security.md", ".github/workflows/ci.yml", "docs/STANDAR-INTI.md"):
             self.assertEqual(rd.choose_model(f"+++ b/{path}\n", {}), rd.DEFAULT_MODEL, path)
 
+    def test_override_cannot_downgrade_risky_changes(self):
+        # Review AI PR #27 (run 5) temuan 1: variable DEEPSEEK_MODEL tidak boleh melewati proteksi area berisiko.
+        for diff in (DIFF, "+++ b/specs/003-pembayaran/plan.md\n"):
+            self.assertEqual(rd.choose_model(diff, {"DEEPSEEK_MODEL": rd.LIGHT_MODEL}), rd.DEFAULT_MODEL)
+        self.assertEqual(rd.choose_model("+++ b/README.md\n", {"DEEPSEEK_MODEL": rd.DEFAULT_MODEL}), rd.DEFAULT_MODEL)
+
     def test_code_uses_default_model(self):
         self.assertEqual(rd.choose_model(DIFF, {}), rd.DEFAULT_MODEL)
 
     def test_env_override(self):
-        self.assertEqual(rd.choose_model(DIFF, {"DEEPSEEK_MODEL": "deepseek-flash"}), "deepseek-flash")
+        self.assertEqual(rd.choose_model("+++ b/README.md\n", {"DEEPSEEK_MODEL": "deepseek-flash"}), "deepseek-flash")
 
     def test_env_model_must_be_allowed(self):
         # Review AI PR #27 saran 5: hanya model yang terdokumentasi (dan di-pin di sini) yang boleh dipakai.
