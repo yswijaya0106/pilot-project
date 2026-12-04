@@ -13,3 +13,7 @@ Satu tugas = satu branch = satu PR ke `main` (standar v1.17, 6.1: tanpa PR bertu
 Tidak ada tugas tingkat Kecil, jadi tidak ada mode latar belakang (4.5).
 
 Perkiraan ukuran PR: T1 ±450 (refactor + migrasi), T2 ±500, T3 ±900 (decision table + konkurensi), T4 ±600, T5 ±300.
+
+## Catatan dari review security T2 (untuk T3/T4)
+- Mulai bayar mengklaim `idempotency_keys` (KEY SHARE pada `carts`) sebelum mengunci order. Pembersihan idempotency di T4 harus berjalan di transaksi terpisah dari batch kedaluwarsa yang memegang `orders FOR UPDATE`.
+- Replay dengan key lama setelah pembayaran FAILED/EXPIRED mengembalikan 201 berisi body PENDING lama (semantik idempotency). Bayar ulang wajib memakai key baru (TC-003-11); dicatat di runbook T5.

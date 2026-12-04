@@ -19,17 +19,18 @@ var (
 	ErrInProgress = errors.New("permintaan dengan idempotency key ini sedang diproses")
 )
 
-// Claim mencatat key sebagai IN_PROGRESS dalam tx. Bila key sudah ada: kembalikan body tersimpan (replay,
-// isi sama), ErrKeyReused (isi beda), atau ErrInProgress. Permintaan bersamaan dengan key sama menunggu di
+// Claim mencatat key sebagai IN_PROGRESS dalam tx (replayed = false). Bila key sudah ada: kembalikan body
+// tersimpan dengan replayed = true (isi sama), ErrKeyReused (isi beda), atau ErrInProgress. Key COMPLETED selalu
+// punya body (CHECK di migrasi 0004). Permintaan bersamaan dengan key sama menunggu di
 // unique index sampai transaksi pertama selesai, lalu membaca hasilnya. Klaim ikut batal bila tx batal.
-func Claim(ctx context.Context, tx pgx.Tx, cartID, key string, hash []byte) (replay []byte, err error) {
+func Claim(ctx context.Context, tx pgx.Tx, cartID, key string, hash []byte) (replay []byte, replayed bool, err error) {
 	tag, err := tx.Exec(ctx, `INSERT INTO idempotency_keys (cart_id, key, request_hash, status)
 		VALUES ($1::uuid, $2, $3, 'IN_PROGRESS') ON CONFLICT DO NOTHING`, cartID, key, hash)
 	if err != nil {
-		return nil, fmt.Errorf("klaim idempotency key: %w", err)
+		return nil, false, fmt.Errorf("klaim idempotency key: %w", err)
 	}
 	if tag.RowsAffected() == 1 {
-		return nil, nil
+		return nil, false, nil
 	}
 	var (
 		status string
@@ -39,15 +40,15 @@ func Claim(ctx context.Context, tx pgx.Tx, cartID, key string, hash []byte) (rep
 	err = tx.QueryRow(ctx, `SELECT status, request_hash, response_body FROM idempotency_keys
 		WHERE cart_id = $1::uuid AND key = $2`, cartID, key).Scan(&status, &stored, &body)
 	if err != nil {
-		return nil, fmt.Errorf("baca idempotency key: %w", err)
+		return nil, false, fmt.Errorf("baca idempotency key: %w", err)
 	}
 	switch {
 	case status != "COMPLETED":
-		return nil, ErrInProgress
+		return nil, false, ErrInProgress
 	case !bytes.Equal(stored, hash):
-		return nil, ErrKeyReused
+		return nil, false, ErrKeyReused
 	}
-	return body, nil
+	return body, true, nil
 }
 
 // Complete menyimpan respons untuk replay (byte identik, bytea).

@@ -76,7 +76,7 @@ var dummyHash = cart.HashToken("order-tidak-ada")
 // order → pembayaran → stok; kompatibel dengan kunci FK dari INSERT payments) → order harus PENDING_PAYMENT dan
 // belum lewat expires_at → tidak ada pembayaran aktif → INSERT payments → simpan respons. Gagal = semua batal.
 func (s *Service) Start(ctx context.Context, orderID, token, key string) (StartResult, error) {
-	cartID, err := s.authorize(ctx, orderID, token)
+	orderID, cartID, err := s.authorize(ctx, orderID, token)
 	if err != nil {
 		return StartResult{}, err
 	}
@@ -86,11 +86,11 @@ func (s *Service) Start(ctx context.Context, orderID, token, key string) (StartR
 		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '500ms'"); err != nil {
 			return fmt.Errorf("lock_timeout: %w", err)
 		}
-		replay, err := idempotency.Claim(ctx, tx, cartID, key, startHash(orderID))
+		replay, replayed, err := idempotency.Claim(ctx, tx, cartID, key, startHash(orderID))
 		if err != nil {
 			return err
 		}
-		if replay != nil {
+		if replayed {
 			res = StartResult{Body: replay, Replayed: true}
 			return nil
 		}
@@ -106,26 +106,24 @@ func (s *Service) Start(ctx context.Context, orderID, token, key string) (StartR
 	return res, nil
 }
 
-// authorize mengembalikan cart_id order bila token cocok; order tidak ada dan token salah sama-sama
-// ErrOrderNotFound (seperti GET order, AC-002-14).
-func (s *Service) authorize(ctx context.Context, orderID, token string) (string, error) {
-	var (
-		cartID string
-		hash   []byte
-	)
-	err := s.pool.QueryRow(ctx, `SELECT o.cart_id::text, c.token_hash FROM orders o JOIN carts c ON c.id = o.cart_id
-		WHERE o.id = $1::uuid`, orderID).Scan(&cartID, &hash)
+// authorize mengembalikan id order kanonik (dari DB, huruf kecil) dan cart_id bila token cocok; order tidak ada
+// dan token salah sama-sama ErrOrderNotFound (seperti GET order, AC-002-14). Id kanonik dipakai untuk hash
+// idempotency dan respons, sehingga penulisan uuid huruf besar/kecil adalah order yang sama (review security T2).
+func (s *Service) authorize(ctx context.Context, rawID, token string) (orderID, cartID string, err error) {
+	var hash []byte
+	err = s.pool.QueryRow(ctx, `SELECT o.id::text, o.cart_id::text, c.token_hash FROM orders o JOIN carts c ON c.id = o.cart_id
+		WHERE o.id = $1::uuid`, rawID).Scan(&orderID, &cartID, &hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		cart.TokenMatches(dummyHash, token)
-		return "", ErrOrderNotFound
+		return "", "", ErrOrderNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("baca order: %w", err)
+		return "", "", fmt.Errorf("baca order: %w", err)
 	}
 	if !cart.TokenMatches(hash, token) {
-		return "", ErrOrderNotFound
+		return "", "", ErrOrderNotFound
 	}
-	return cartID, nil
+	return orderID, cartID, nil
 }
 
 func createPayment(ctx context.Context, tx pgx.Tx, orderID string) (StartResult, error) {

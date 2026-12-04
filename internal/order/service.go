@@ -62,11 +62,11 @@ func (s *Service) Checkout(ctx context.Context, cartID, token, key string, in Ch
 		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '500ms'"); err != nil {
 			return fmt.Errorf("lock_timeout: %w", err)
 		}
-		replay, err := idempotency.Claim(ctx, tx, cartID, key, RequestHash(in))
+		replay, replayed, err := idempotency.Claim(ctx, tx, cartID, key, RequestHash(in))
 		if err != nil {
 			return err
 		}
-		if replay != nil {
+		if replayed {
 			res = Result{Body: replay, Replayed: true}
 			return nil
 		}

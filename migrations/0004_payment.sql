@@ -28,3 +28,6 @@ CREATE TABLE webhook_events (
 -- Job kedaluwarsa (ADR 0003) dan pembersihan idempotency (REQ-003-8).
 CREATE INDEX orders_pending_expires_idx ON orders (expires_at) WHERE status = 'PENDING_PAYMENT';
 CREATE INDEX idempotency_keys_created_idx ON idempotency_keys (created_at);
+-- Key COMPLETED selalu punya respons tersimpan, sehingga replay tidak ambigu (review security T2).
+ALTER TABLE idempotency_keys ADD CONSTRAINT idempotency_keys_completed_has_body
+    CHECK (status <> 'COMPLETED' OR response_body IS NOT NULL);
