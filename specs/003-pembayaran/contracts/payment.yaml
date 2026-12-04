@@ -1,0 +1,124 @@
+openapi: 3.1.0
+info:
+  title: pilot-order — pembayaran
+  version: 0.1.0
+  description: Kontrak fitur 003 (specs/003-pembayaran/spec.md). Penyedia pembayaran disimulasikan (fakepay). Data sintetis.
+paths:
+  /v1/orders/{id}/payments:
+    post:
+      operationId: startPayment
+      summary: Mulai pembayaran untuk order (REQ-003-1)
+      security:
+        - cartToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$" }
+      responses:
+        "201":
+          description: Pembayaran PENDING dibuat, atau replay untuk key yang sama
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`ORDER_NOT_PAYABLE` atau `PAYMENT_IN_PROGRESS`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/webhooks/fakepay:
+    post:
+      operationId: fakepayWebhook
+      summary: Notifikasi hasil pembayaran dari penyedia (REQ-003-2..5)
+      security: []
+      parameters:
+        - name: X-Fakepay-Timestamp
+          in: header
+          required: true
+          description: Detik Unix; ditolak bila berbeda lebih dari 5 menit dari jam server
+          schema: { type: string, pattern: "^[0-9]{1,12}$" }
+        - name: X-Fakepay-Signature
+          in: header
+          required: true
+          description: hex(HMAC-SHA256(rahasia, timestamp + "." + body mentah))
+          schema: { type: string, pattern: "^[0-9a-f]{64}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event_id, provider_ref, status, amount, currency]
+              additionalProperties: false
+              properties:
+                event_id: { type: string, minLength: 1, maxLength: 100 }
+                provider_ref: { type: string, minLength: 1, maxLength: 100 }
+                status: { type: string, enum: [PAID, FAILED] }
+                amount: { type: integer, minimum: 0 }
+                currency: { type: string, minLength: 3, maxLength: 3 }
+      responses:
+        "200":
+          description: Diterima (diproses, duplikat, referensi tidak dikenal, jumlah tidak cocok, atau terlambat); penyedia berhenti mengirim ulang
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [received]
+                properties:
+                  received: { type: boolean, enum: [true] }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    cartToken:
+      type: http
+      scheme: bearer
+  schemas:
+    Money:
+      type: object
+      required: [amount, currency]
+      additionalProperties: false
+      properties:
+        amount: { type: integer, minimum: 0, description: "Rupiah, bilangan bulat" }
+        currency: { type: string, enum: [IDR] }
+    Payment:
+      type: object
+      required: [id, order_id, provider_ref, status, amount, pay_url, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        order_id: { type: string, format: uuid }
+        provider_ref: { type: string, pattern: "^fp_[A-Za-z0-9_-]{22}$" }
+        status: { type: string, enum: [PENDING, PAID, FAILED, EXPIRED, MISMATCH, PAID_LATE] }
+        amount: { $ref: "#/components/schemas/Money" }
+        pay_url: { type: string, description: "URL halaman bayar simulasi (domain .invalid, tidak bisa diakses)" }
+        created_at: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [VALIDATION_ERROR, ORDER_NOT_FOUND, ORDER_NOT_PAYABLE, PAYMENT_IN_PROGRESS, IDEMPOTENCY_KEY_REUSED,
+                     INVALID_SIGNATURE, INTERNAL, UNAVAILABLE]
+            message: { type: string }
+            fields: { type: array, items: { type: string } }
+  responses:
+    Error:
+      description: Error standar
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
