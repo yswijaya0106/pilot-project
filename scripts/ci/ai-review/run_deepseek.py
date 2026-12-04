@@ -17,7 +17,7 @@ from pathlib import Path
 API_URL = "https://api.deepseek.com/chat/completions"
 DEFAULT_MODEL = "deepseek-v4-pro"
 LIGHT_MODEL = "deepseek-flash"
-MAX_OUTPUT_TOKENS = 4000
+MAX_OUTPUT_TOKENS = 16000  # termasuk penalaran mode thinking (bawaan deepseek-v4-pro); 4000 habis untuk penalaran
 MAX_ATTEMPTS = 3
 TIMEOUT_S = 240
 CONTEXT_BUDGET = 150_000  # karakter isi (± 40k token); batas biaya per review
@@ -110,10 +110,13 @@ def call_model(context, system, model, key, post=_http_post, sleep=time.sleep):
         status, text = post(API_URL, headers, body, TIMEOUT_S)
         if status == 200:
             data = json.loads(text)
-            review = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+            choice = (data.get("choices") or [{}])[0]
+            review = choice.get("message", {}).get("content") or ""
+            usage = data.get("usage") or {}
             if not review.strip():
-                raise SystemExit("model tidak menghasilkan review")
-            return review.strip(), data.get("usage") or {}
+                raise SystemExit(f"model tidak menghasilkan review (finish_reason={choice.get('finish_reason')}, "
+                                 f"usage={json.dumps(usage)})")
+            return review.strip(), usage
         if status not in (429, 500, 502, 503, 504):
             break
         sleep(2 ** attempt * 5)
