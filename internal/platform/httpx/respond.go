@@ -35,7 +35,11 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func writeErrorBody(w http.ResponseWriter, ae *apperr.Error) {
-	WriteJSON(w, apperr.HTTPStatus(ae.Code), map[string]any{
-		"error": map[string]string{"code": string(ae.Code), "message": ae.Message},
-	})
+	body := map[string]any{"code": string(ae.Code), "message": ae.Message}
+	for k, v := range ae.Details {
+		if k != "code" && k != "message" {
+			body[k] = v
+		}
+	}
+	WriteJSON(w, apperr.HTTPStatus(ae.Code), map[string]any{"error": body})
 }

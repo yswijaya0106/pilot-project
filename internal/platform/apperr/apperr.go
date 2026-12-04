@@ -19,12 +19,21 @@ var statusByCode = map[Code]int{
 	ProductNotFound: http.StatusNotFound,
 	Internal:        http.StatusInternalServerError,
 	Unavailable:     http.StatusServiceUnavailable,
+	// fitur 002
+	CartNotFound:         http.StatusNotFound,
+	OrderNotFound:        http.StatusNotFound,
+	CartCheckedOut:       http.StatusConflict,
+	CartLimitExceeded:    http.StatusConflict,
+	OutOfStock:           http.StatusConflict,
+	RequestInProgress:    http.StatusConflict,
+	IdempotencyKeyReused: http.StatusUnprocessableEntity,
 }
 
 // Error adalah error yang aman ditampilkan ke klien.
 type Error struct {
 	Code    Code
 	Message string
+	Details map[string]any
 }
 
 func (e *Error) Error() string { return string(e.Code) + ": " + e.Message }
@@ -38,4 +47,25 @@ func HTTPStatus(c Code) int {
 		return s
 	}
 	return http.StatusInternalServerError
+}
+
+// Kode error fitur 002 (contracts/cart-order.yaml).
+const (
+	CartNotFound         Code = "CART_NOT_FOUND"
+	CartCheckedOut       Code = "CART_CHECKED_OUT"
+	CartLimitExceeded    Code = "CART_LIMIT_EXCEEDED"
+	OutOfStock           Code = "OUT_OF_STOCK"
+	OrderNotFound        Code = "ORDER_NOT_FOUND"
+	IdempotencyKeyReused Code = "IDEMPOTENCY_KEY_REUSED"
+	RequestInProgress    Code = "REQUEST_IN_PROGRESS"
+)
+
+// WithDetails menambahkan field tambahan ke objek error respons (mis. "fields", "shortages").
+// Isinya dikirim ke klien, jadi tidak boleh memuat data pribadi atau nilai input.
+func (e *Error) WithDetails(key string, v any) *Error {
+	if e.Details == nil {
+		e.Details = map[string]any{}
+	}
+	e.Details[key] = v
+	return e
 }
