@@ -1,0 +1,79 @@
+// Package order menyediakan checkout atomik dan order (spec 002, REQ-002-4..8, ADR 0002).
+package order
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+)
+
+// PaymentWindow adalah batas waktu pembayaran (spec 002, dikonfirmasi G1).
+const PaymentWindow = 15 * time.Minute
+
+// StatusPendingPayment adalah status awal order.
+const StatusPendingPayment = "PENDING_PAYMENT"
+
+// Customer adalah data pribadi pelanggan (klasifikasi data plan 002): tidak pernah di log.
+type Customer struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	Phone string `json:"phone"`
+}
+
+// String dan LogValue: stub naif (diganti di commit implementasi).
+func (c Customer) String() string { return c.Name + " " + c.Email }
+
+// LogValue dipakai slog saat Customer dicatat.
+func (c Customer) LogValue() slog.Value { return slog.StringValue(c.Name) }
+
+// CheckoutInput adalah body checkout.
+type CheckoutInput struct {
+	Customer        Customer `json:"customer"`
+	ShippingAddress string   `json:"shipping_address"`
+}
+
+// Item adalah item order dengan harga snapshot.
+type Item struct {
+	ProductID string
+	SKU       string
+	Name      string
+	Quantity  int
+	UnitPrice int64
+}
+
+// Order adalah ringkasan order tanpa data pribadi.
+type Order struct {
+	ID        string
+	CartID    string
+	Status    string
+	Items     []Item
+	Total     int64
+	ExpiresAt time.Time
+	CreatedAt time.Time
+}
+
+// Shortage menjelaskan item yang stoknya kurang.
+type Shortage struct {
+	ProductID string `json:"product_id"`
+	Requested int    `json:"requested"`
+	Available int    `json:"available"`
+}
+
+// OutOfStockError dikembalikan bila ada item yang stoknya kurang; tidak ada stok yang dipesan.
+type OutOfStockError struct{ Shortages []Shortage }
+
+func (e *OutOfStockError) Error() string {
+	return fmt.Sprintf("stok kurang untuk %d produk", len(e.Shortages))
+}
+
+// Error domain checkout.
+var (
+	ErrCartNotFound  = errors.New("keranjang tidak ditemukan")
+	ErrCheckedOut    = errors.New("keranjang sudah checkout")
+	ErrEmptyCart     = errors.New("keranjang kosong")
+	ErrKeyReused     = errors.New("idempotency key dipakai untuk isi berbeda")
+	ErrInProgress    = errors.New("permintaan dengan idempotency key ini sedang diproses")
+	ErrOrderNotFound = errors.New("order tidak ditemukan")
+	ErrLockTimeout   = errors.New("menunggu kunci stok melebihi batas waktu")
+)
