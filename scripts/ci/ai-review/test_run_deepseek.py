@@ -34,6 +34,13 @@ class ModelChoice(unittest.TestCase):
         diff = "+++ b/docs/x.md\n+++ b/README.md\n"
         self.assertEqual(rd.choose_model(diff, {}), rd.LIGHT_MODEL)
 
+    def test_risky_docs_never_downgraded(self):
+        # Review AI PR #27 (run 2) temuan 4–5: spec/plan/ADR pembayaran dan konfigurasi harness (prompt agen CI,
+        # CLAUDE.md, .claude/, workflow) tidak boleh diulas model ringan walau berekstensi .md (standar 9, 10).
+        for path in ("specs/003-pembayaran/spec.md", "docs/adr/0003-x.md", "scripts/ci/ai-review/prompt-deepseek.md",
+                     "CLAUDE.md", ".claude/agents/security.md", ".github/workflows/ci.yml", "docs/STANDAR-INTI.md"):
+            self.assertEqual(rd.choose_model(f"+++ b/{path}\n", {}), rd.DEFAULT_MODEL, path)
+
     def test_code_uses_default_model(self):
         self.assertEqual(rd.choose_model(DIFF, {}), rd.DEFAULT_MODEL)
 
@@ -167,6 +174,32 @@ class Isolation(unittest.TestCase):
 
         with self.assertRaises(SystemExit):
             rd.call_model("ctx", "sys", "m", FAKE_KEY, post=fake_post)
+
+
+class Main(unittest.TestCase):
+    def test_missing_inputs_fail_cleanly(self):
+        # Review AI PR #27 (run 2) saran 7: langkah collect gagal → pesan ringkas, bukan traceback.
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(SystemExit) as cm:
+                rd.load_inputs(Path(d))
+            self.assertIn("build/ai-review", str(cm.exception))
+
+
+class Discussions(unittest.TestCase):
+    """collect.sh: komentar bot sendiri (review AI sebelumnya, akun Bot) tidak dikirim ke model (standar 4.1)."""
+
+    def test_filter_drops_bot_and_own_reviews(self):
+        comments = {"comments": [
+            {"author": {"login": "github-actions"}, "body": "<!-- ai-review:abc -->\nreview lama"},
+            {"author": {"login": "someone"}, "body": "kutipan <!-- ai-review:def --> dari reviewer"},
+            {"author": {"login": "dependabot[bot]"}, "body": "bump"},
+            {"author": {"login": "pemilik"}, "body": "tolong cek ulang timeout"},
+        ]}
+        out = subprocess.run(["jq", "-r", "-f", str(HERE / "discussions.jq")], input=json.dumps(comments),
+                             capture_output=True, text=True, check=True).stdout
+        self.assertIn("tolong cek ulang timeout", out)
+        for gone in ("review lama", "dari reviewer", "bump"):
+            self.assertNotIn(gone, out)
 
 
 class Redact(unittest.TestCase):
