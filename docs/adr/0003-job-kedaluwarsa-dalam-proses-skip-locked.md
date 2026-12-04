@@ -17,3 +17,9 @@ Goroutine dalam setiap instance layanan menjalankan job tiap 30 detik. Setiap ba
 - Positif: tanpa komponen baru; aman multi-instance; tidak menunggu kunci (tidak menambah antrean di pool).
 - Negatif/utang: stok dilepas sampai 30 detik setelah `expires_at`; setiap instance mengirim query tiap 30 detik (murah dengan index parsial).
 - Yang harus dipantau: `expiry_job_duration_seconds`, jumlah order `PENDING_PAYMENT` yang lewat `expires_at` > 1 menit (harus 0).
+
+## Catatan implementasi (2026-12-04, review security T4)
+- Job **tidak pernah menunggu kunci**: order dipilih `FOR UPDATE SKIP LOCKED`, dan baris stok juga dikunci `FOR UPDATE SKIP LOCKED` (`stock.TryLockOrdered`, tetap berurutan menurut `product_id`). Order yang stoknya sedang dipegang checkout/webhook dilewati (`stock_busy`) dan dicoba putaran berikutnya, sehingga job tidak memegang kunci order sambil menunggu stok (webhook tidak mendapat 503 karena job).
+- Order yang stoknya tidak bisa dilepas (`reserved` < kuantitas, atau baris stok hilang) dikarantina tiap putaran (`stock_inconsistent`), tanpa memblokir order lain.
+- Pembersihan idempotency selalu dijalankan, juga bila fase kedaluwarsa gagal.
+- Pantau juga: `expiry_job_skipped_total{reason}` (`stock_inconsistent` > 0 = perlu ops) dan `expiry_job_errors_total`.

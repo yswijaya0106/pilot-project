@@ -8,6 +8,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/yswijaya0106/pilot-project/internal/payment"
 )
 
 // seeded adalah order sintetis untuk uji job (dibuat langsung lewat SQL agar ratusan order cepat).
@@ -158,40 +162,65 @@ func TestTC003_18_WebhookRacesJob(t *testing.T) {
 	}
 }
 
+// raceRound: 50 order tepat kedaluwarsa. Order 0–24 dipegang transaksi lain (seperti webhook yang sedang berjalan)
+// selama job → job harus melewatinya → webhooknya (dikirim setelah kunci dilepas) pasti PAID. Order 25–39: webhook berpacu sungguhan dengan job. Order 40–49:
+// webhook setelah job → pasti PAID_LATE. Dengan begitu kedua cabang teruji di setiap putaran (review security T4
+// saran 2: tanpa partisi, satu pihak selalu menang dan balapan teruji secara vakum).
 func raceRound(t *testing.T, round int) (paid, late int) {
 	e := newEnv(t)
-	pid := e.product(t, "RACE", 1000)
-	orders := e.seedOrders(t, pid, 50, 1, time.Now().Add(-time.Millisecond))
-	onHand0, reserved0 := e.stockLevel(t, pid)
+	// Order 40–49 memakai produk sendiri: webhook 25–39 yang sedang menjual produk A memegang baris stoknya, sehingga
+	// job (dengan benar) melewati semua order produk A pada putaran ini (stock_busy).
+	pid, pidB := e.product(t, "RACE", 1000), e.product(t, "RACE-B", 1000)
+	exp := time.Now().Add(-time.Millisecond)
+	orders := append(e.seedOrders(t, pid, 40, 1, exp), e.seedOrders(t, pidB, 10, 1, exp)...)
+	onHand0, reserved0 := e.stockTotal(t, pid, pidB)
+	ctx := context.Background()
+	held := e.holdOrders(t, orders[:25])
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
+	webhook := func(i int, o seeded) {
 		defer wg.Done()
-		if _, err := e.svc.ExpireOnce(context.Background()); err != nil {
+		rec := e.send(t, event{EventID: o.Ref + "-evt", ProviderRef: o.Ref, Status: "PAID", Amount: 1000, Currency: "IDR"})
+		if rec.Code != http.StatusOK {
+			t.Errorf("putaran %d webhook %d: %d %s", round, i, rec.Code, rec.Body.String())
+		}
+	}
+	jobDone := make(chan struct{})
+	go func() {
+		defer close(jobDone)
+		if _, err := e.svc.ExpireOnce(ctx); err != nil {
 			t.Errorf("putaran %d job: %v", round, err)
 		}
 	}()
-	for i, o := range orders {
+	for i := 25; i < 40; i++ {
 		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			rec := e.send(t, event{EventID: o.Ref + "-evt", ProviderRef: o.Ref, Status: "PAID", Amount: 1000, Currency: "IDR"})
-			if rec.Code != http.StatusOK {
-				t.Errorf("putaran %d webhook %d: %d %s", round, i, rec.Code, rec.Body.String())
-			}
-		}()
+		go webhook(i, orders[i])
+	}
+	<-jobDone
+	_ = held.Rollback(ctx) // job sudah melewati order 0–24 (SKIP LOCKED); webhooknya sekarang menemukan PENDING_PAYMENT
+	for i, o := range orders {
+		if i < 25 || i >= 40 {
+			wg.Add(1)
+			go webhook(i, o)
+		}
 	}
 	wg.Wait()
 	// Sisa order yang dilewati job (SKIP LOCKED saat webhook memegang kuncinya) sudah PAID; putaran berikutnya 0.
 	if _, err := e.svc.ExpireOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	paid, late = e.checkRaceOutcome(t, round, onHand0, reserved0, pid, pidB)
+	return paid, late
+}
+
+// checkRaceOutcome: setiap order tepat satu status akhir, kedua cabang terjadi, stok konsisten dengan status akhir.
+func (e env) checkRaceOutcome(t *testing.T, round, onHand0, reserved0 int, pids ...string) (paid, late int) {
+	t.Helper()
 	paid = e.count(t, `SELECT count(*) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.status = 'PAID' AND p.status = 'PAID'`)
 	late = e.count(t, `SELECT count(*) FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.status = 'EXPIRED' AND p.status = 'PAID_LATE'`)
-	if paid+late != 50 {
-		t.Fatalf("putaran %d: PAID %d + PAID_LATE %d ≠ 50", round, paid, late)
+	if paid < 25 || late < 10 || paid+late != 50 {
+		t.Fatalf("putaran %d: PAID %d (ingin ≥ 25), PAID_LATE %d (ingin ≥ 10), jumlah ingin 50", round, paid, late)
 	}
-	onHand, reserved := e.stockLevel(t, pid)
+	onHand, reserved := e.stockTotal(t, pids...)
 	if onHand != onHand0-paid || reserved != reserved0-50 {
 		t.Fatalf("putaran %d: stok (%d,%d) → (%d,%d), paid %d", round, onHand0, reserved0, onHand, reserved, paid)
 	}
@@ -315,11 +344,9 @@ func TestExpiryContinuesWhenStockBusy(t *testing.T) {
 	began := time.Now()
 	stats, err := e.svc.ExpireOnce(context.Background())
 	elapsed := time.Since(began)
-	if err != nil || stats.Expired != 1 || stats.KeysDeleted != 1 || len(stats.Skipped) != 1 {
-		t.Fatalf("ExpireOnce = %+v, %v", stats, err)
-	}
-	if s := stats.Skipped[0]; s.OrderID != hotOrder.OrderID || s.Reason != "stock_busy" {
-		t.Fatalf("skipped = %+v", s)
+	checkSkipped(t, stats, err, 1, hotOrder.OrderID, "stock_busy")
+	if stats.KeysDeleted != 1 {
+		t.Fatalf("pembersihan tidak jalan: %+v", stats)
 	}
 	if elapsed > 300*time.Millisecond {
 		t.Fatalf("job menunggu kunci stok %v", elapsed)
@@ -412,4 +439,57 @@ func TestExpiryBatchErrorStillCleansUpFast(t *testing.T) {
 	if stats.KeysDeleted != 1 {
 		t.Fatalf("pembersihan tidak jalan saat expiry gagal: %+v", stats)
 	}
+}
+
+// checkSkipped: putaran sukses dengan expired order kedaluwarsa dan tepat satu order dilewati karena reason.
+func checkSkipped(t *testing.T, stats payment.ExpiryStats, err error, expired int, orderID, reason string) {
+	t.Helper()
+	if err != nil || stats.Expired != expired || len(stats.Skipped) != 1 {
+		t.Fatalf("ExpireOnce = %+v, %v", stats, err)
+	}
+	if s := stats.Skipped[0]; s.OrderID != orderID || s.Reason != reason {
+		t.Fatalf("skipped = %+v, ingin %s %s", s, orderID, reason)
+	}
+}
+
+// stockTotal menjumlahkan on_hand dan reserved beberapa produk.
+func (e env) stockTotal(t *testing.T, pids ...string) (onHand, reserved int) {
+	t.Helper()
+	for _, pid := range pids {
+		o, r := e.stockLevel(t, pid)
+		onHand, reserved = onHand+o, reserved+r
+	}
+	return onHand, reserved
+}
+
+// holdOrders memegang FOR NO KEY UPDATE atas order (seperti webhook yang sedang berjalan); Rollback melepasnya.
+func (e env) holdOrders(t *testing.T, orders []seeded) pgx.Tx {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range orders {
+		if _, err := tx.Exec(ctx, "SELECT 1 FROM orders WHERE id = $1 FOR NO KEY UPDATE", o.OrderID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return tx
+}
+
+// Batch penuh yang semuanya dilewati (stok sibuk) tidak dipilih ulang tanpa henti: putaran selesai dengan semua order
+// tercatat di Skipped (daftar exclude per putaran).
+func TestExpiryTerminatesWhenFullBatchSkipped(t *testing.T) {
+	e := newEnv(t)
+	hot := e.product(t, "HOT", 1000)
+	e.seedOrders(t, hot, 150, 1, time.Now().Add(-time.Minute))
+	released := e.lockStock(t, hot, 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	stats, err := e.svc.ExpireOnce(ctx)
+	if err != nil || stats.Expired != 0 || len(stats.Skipped) != 150 {
+		t.Fatalf("ExpireOnce = expired %d, skipped %d, err %v", stats.Expired, len(stats.Skipped), err)
+	}
+	<-released
 }

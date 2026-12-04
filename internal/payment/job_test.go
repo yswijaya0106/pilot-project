@@ -102,8 +102,9 @@ func TestJobReportsSkipsAndErrors(t *testing.T) {
 	if got := testutil.ToFloat64(j.Skipped().WithLabelValues("stock_busy")); got != n {
 		t.Errorf("expiry_job_skipped_total{stock_busy} = %v, ingin %v", got, n)
 	}
-	if got := testutil.ToFloat64(j.Errors()); got != n {
-		t.Errorf("expiry_job_errors_total = %v, ingin %v", got, n)
+	// Putaran yang terpotong shutdown (ctx dibatalkan) sengaja tidak dihitung sebagai error.
+	if got := testutil.ToFloat64(j.Errors()); got < n-1 || got > n {
+		t.Errorf("expiry_job_errors_total = %v, ingin %v atau %v", got, n-1, n)
 	}
 	if !strings.Contains(buf.String(), `"msg":"expiry job skipped orders"`) || !strings.Contains(buf.String(), "11111111-1111-1111-1111-111111111111") {
 		t.Errorf("log order yang dilewati tidak ada: %s", buf.String())

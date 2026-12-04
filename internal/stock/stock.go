@@ -83,3 +83,23 @@ func apply(ctx context.Context, tx pgx.Tx, op, sql string, lines []Line) error {
 	}
 	return nil
 }
+
+// TryLockOrdered seperti LockOrdered tetapi tidak pernah menunggu: baris yang sedang dikunci transaksi lain (atau
+// tidak ada) tidak ada di map. Dipakai job kedaluwarsa agar tidak memegang kunci order sambil menunggu stok
+// (review security T4).
+func TryLockOrdered(ctx context.Context, tx pgx.Tx, productIDs []string) (map[string]Level, error) {
+	rows, err := tx.Query(ctx, `SELECT s.product_id::text AS pid, s.on_hand, s.reserved FROM stock s
+		WHERE s.product_id = ANY($1::uuid[]) ORDER BY s.product_id FOR UPDATE SKIP LOCKED`, productIDs)
+	if err != nil {
+		return nil, fmt.Errorf("kunci stok (skip locked): %w", err)
+	}
+	levels := make(map[string]Level, len(productIDs))
+	var (
+		pid string
+		l   Level
+	)
+	if _, err := pgx.ForEachRow(rows, []any{&pid, &l.OnHand, &l.Reserved}, func() error { levels[pid] = l; return nil }); err != nil {
+		return nil, fmt.Errorf("kunci stok (skip locked): %w", err)
+	}
+	return levels, nil
+}
