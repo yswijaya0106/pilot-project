@@ -55,9 +55,16 @@ type eventJSON struct {
 	Currency    *string `json:"currency"`
 }
 
-// ParseEvent memvalidasi body (sudah diverifikasi tanda tangannya): tepat satu objek, tanpa field tak dikenal,
-// semua field wajib, batas panjang dan enum sesuai kontrak.
+// eventKeys adalah nama field kontrak, persis (huruf kecil).
+var eventKeys = map[string]bool{"event_id": true, "provider_ref": true, "status": true, "amount": true, "currency": true}
+
+// ParseEvent memvalidasi body (sudah diverifikasi tanda tangannya): tepat satu objek, hanya field kontrak dengan
+// ejaan persis dan tanpa duplikat (encoding/json tidak peka huruf dan memakai key terakhir; review security T3),
+// semua field wajib, batas panjang, enum, dan tanpa karakter kontrol (NUL ditolak PostgreSQL → dulu 500).
 func ParseEvent(body []byte) (Event, error) {
+	if !exactKeys(body) {
+		return Event{}, ErrInvalidEvent
+	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	var in eventJSON
@@ -79,7 +86,41 @@ func ParseEvent(body []byte) (Event, error) {
 
 func (ev Event) valid() bool {
 	return between(len(ev.EventID), 1, 100) && between(len(ev.ProviderRef), 1, 100) &&
-		(ev.Status == StatusPaid || ev.Status == StatusFailed) && ev.Amount >= 0 && len(ev.Currency) == 3
+		(ev.Status == StatusPaid || ev.Status == StatusFailed) && ev.Amount >= 0 && len(ev.Currency) == 3 &&
+		printable(ev.EventID) && printable(ev.ProviderRef) && printable(ev.Currency)
+}
+
+// printable: tanpa karakter kontrol ASCII (termasuk NUL dan baris baru).
+func printable(s string) bool {
+	for _, c := range []byte(s) {
+		if c < 0x20 || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// exactKeys memeriksa key tingkat atas: objek JSON, setiap key ada di kontrak dengan ejaan persis, tanpa duplikat.
+// Nilai divalidasi kemudian oleh ParseEvent.
+func exactKeys(body []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	seen := make(map[string]bool, len(eventKeys))
+	for dec.More() {
+		tok, err := dec.Token()
+		key, ok := tok.(string)
+		if err != nil || !ok || !eventKeys[key] || seen[key] {
+			return false
+		}
+		seen[key] = true
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func between(n, lo, hi int) bool { return n >= lo && n <= hi }
@@ -96,8 +137,8 @@ func (s *Service) Webhook(ctx context.Context, ev Event) (Outcome, error) {
 			return fmt.Errorf("lock_timeout: %w", err)
 		}
 		// Event bersamaan dengan event_id sama menunggu di primary key sampai yang pertama selesai, lalu DO NOTHING.
-		tag, err := tx.Exec(ctx, `INSERT INTO webhook_events (event_id, provider_ref, event_status, result)
-			VALUES ($1, $2, $3, 'IGNORED') ON CONFLICT DO NOTHING`, ev.EventID, ev.ProviderRef, ev.Status)
+		tag, err := tx.Exec(ctx, `INSERT INTO webhook_events (event_id, provider_ref, event_status, amount, currency, result)
+			VALUES ($1, $2, $3, $4, $5, 'IGNORED') ON CONFLICT DO NOTHING`, ev.EventID, ev.ProviderRef, ev.Status, ev.Amount, ev.Currency)
 		if err != nil {
 			return fmt.Errorf("catat webhook: %w", err)
 		}

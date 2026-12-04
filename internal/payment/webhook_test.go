@@ -453,7 +453,12 @@ func TestWebhookErrorPathsLogOnce(t *testing.T) {
 		t.Fatalf("status = %d %d %d %d", r1.Code, r2.Code, r3.Code, r4.Code)
 	}
 	checkWebhookLog(t, buf.String(), []string{"error", "invalid_signature", "invalid", "mismatch"})
-	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	checkErrorPathFields(t, strings.Split(strings.TrimSpace(buf.String()), "\n"))
+}
+
+// checkErrorPathFields: 401 tanpa event_id palsu, verified benar per jalur, jumlah dibayar di log mismatch.
+func checkErrorPathFields(t *testing.T, lines []string) {
+	t.Helper()
 	var m [4]map[string]any
 	for i := range m {
 		_ = json.Unmarshal([]byte(lines[i]), &m[i])
