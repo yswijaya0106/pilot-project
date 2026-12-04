@@ -9,8 +9,19 @@ import (
 	"time"
 )
 
+// validSecret sintetis (≥ 32 byte) dipakai env() kecuali test mengisi FAKEPAY_WEBHOOK_SECRET sendiri.
+var validSecret = strings.Repeat("c", 40)
+
 func env(m map[string]string) func(string) string {
-	return func(k string) string { return m[k] }
+	return func(k string) string {
+		if v, ok := m[k]; ok {
+			return v
+		}
+		if k == "FAKEPAY_WEBHOOK_SECRET" {
+			return validSecret
+		}
+		return ""
+	}
 }
 
 func TestLoad_Defaults(t *testing.T) {
@@ -18,7 +29,7 @@ func TestLoad_Defaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	want := Config{Name: "pilot-order", Env: "dev", HTTPAddr: ":8080", LogLevel: "info", ShutdownTimeout: 10 * time.Second, DBMaxConns: 10}
+	want := Config{Name: "pilot-order", Env: "dev", HTTPAddr: ":8080", LogLevel: "info", ShutdownTimeout: 10 * time.Second, DBMaxConns: 10, WebhookSecret: validSecret}
 	if cfg != want {
 		t.Fatalf("Load() = %+v, want %+v", cfg, want)
 	}
@@ -58,8 +69,7 @@ func TestLoad_RejectsInvalidValues(t *testing.T) {
 	}
 }
 
-// Rahasia webhook dibaca, yang terlalu pendek ditolak, dan tidak pernah tercetak. Kewajiban rahasia saat startup
-// (TC-003-26) diuji di T3 saat endpoint webhook disambungkan.
+// Rahasia webhook dibaca, yang terlalu pendek ditolak, dan tidak pernah tercetak.
 func TestLoad_WebhookSecret(t *testing.T) {
 	secret := strings.Repeat("s", 32)
 	cfg, err := Load(env(map[string]string{"FAKEPAY_WEBHOOK_SECRET": secret}))
@@ -94,5 +104,19 @@ func TestConfigNeverLoggedWithSecrets(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "pilot-order") {
 		t.Fatalf("log Config kosong; redaksi terlalu agresif: %s", buf.String())
+	}
+}
+
+// TC-003-26: rahasia webhook wajib; tanpa rahasia atau < 32 byte → gagal dengan pesan tanpa nilai rahasia.
+func TestTC003_26_WebhookSecretRequired(t *testing.T) {
+	short := "pendek-rahasia-31-byte-xxxxxxxx"[:31]
+	for name, v := range map[string]string{"kosong": "", "31 byte": short} {
+		_, err := Load(env(map[string]string{"FAKEPAY_WEBHOOK_SECRET": v}))
+		if err == nil {
+			t.Fatalf("%s: Load error = nil", name)
+		}
+		if !strings.Contains(err.Error(), "FAKEPAY_WEBHOOK_SECRET") || (v != "" && strings.Contains(err.Error(), v)) {
+			t.Errorf("%s: pesan = %q", name, err.Error())
+		}
 	}
 }

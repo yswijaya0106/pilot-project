@@ -1,0 +1,379 @@
+package payment_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yswijaya0106/pilot-project/internal/payment"
+	"github.com/yswijaya0106/pilot-project/internal/platform/logging"
+)
+
+// webhookSecret sintetis untuk test (repo publik; bukan rahasia nyata).
+var webhookSecret = strings.Repeat("w", 40)
+
+type event struct {
+	EventID     string `json:"event_id"`
+	ProviderRef string `json:"provider_ref"`
+	Status      string `json:"status"`
+	Amount      int64  `json:"amount"`
+	Currency    string `json:"currency"`
+}
+
+// hook mengirim webhook bertanda tangan benar (atau dengan sig pengganti bila sig != "").
+func (e env) hook(body []byte, sig string, ctx context.Context) *httptest.ResponseRecorder {
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	if sig == "" {
+		sig = payment.Sign(webhookSecret, ts, body)
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "http://example.test/v1/webhooks/fakepay", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Fakepay-Timestamp", ts)
+	req.Header.Set("X-Fakepay-Signature", sig)
+	rec := httptest.NewRecorder()
+	e.mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func (e env) send(t *testing.T, ev event) *httptest.ResponseRecorder {
+	t.Helper()
+	b, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e.hook(b, "", context.Background())
+}
+
+// pending membuat order (qty × A seharga price) dengan pembayaran PENDING; mengembalikan order dan provider_ref.
+func (e env) pending(t *testing.T, sku string, price int64, qty int) (placed, string) {
+	t.Helper()
+	p := e.placeOrder(t, sku, price, qty)
+	rec := e.start(p, "pay-"+sku+"-0001")
+	if rec.Code != 201 {
+		t.Fatalf("mulai bayar: %d %s", rec.Code, rec.Body.String())
+	}
+	var pj paymentJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &pj); err != nil {
+		t.Fatal(err)
+	}
+	return p, pj.ProviderRef
+}
+
+// snapshot adalah keadaan yang tidak boleh berubah oleh webhook yang ditolak/diabaikan.
+type snapshot struct {
+	OrderStatus, PaymentStatus string
+	OnHand, Reserved, Events   int
+	History                    int
+}
+
+func (e env) snap(t *testing.T, p placed, ref string) snapshot {
+	t.Helper()
+	var s snapshot
+	err := e.pool.QueryRow(context.Background(), `SELECT o.status, coalesce((SELECT status FROM payments WHERE provider_ref = $2), ''),
+		s.on_hand, s.reserved, (SELECT count(*) FROM webhook_events), (SELECT count(*) FROM order_status_history WHERE order_id = o.id)
+		FROM orders o, stock s WHERE o.id = $1 AND s.product_id = $3`, p.OrderID, ref, p.ProductID).
+		Scan(&s.OrderStatus, &s.PaymentStatus, &s.OnHand, &s.Reserved, &s.Events, &s.History)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func (e env) eventResult(t *testing.T, id string) string {
+	t.Helper()
+	var r string
+	if err := e.pool.QueryRow(context.Background(), "SELECT result FROM webhook_events WHERE event_id = $1", id).Scan(&r); err != nil {
+		t.Fatalf("webhook_events %s: %v", id, err)
+	}
+	return r
+}
+
+func ok200(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"received":true}` {
+		t.Fatalf("respons = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TC-003-8 (AC-003-3): tanda tangan salah → 401, tidak ada perubahan apa pun (termasuk webhook_events).
+func TestTC003_8_InvalidWebhookChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "A", 150000, 2)
+	before := e.snap(t, p, ref)
+	b, _ := json.Marshal(event{"evt-1", ref, "PAID", 300000, "IDR"})
+	for name, sig := range map[string]string{"salah": strings.Repeat("0", 64), "rahasia lain": payment.Sign(strings.Repeat("x", 40), strconv.FormatInt(time.Now().Unix(), 10), b)} {
+		rec := e.hook(b, sig, context.Background())
+		if rec.Code != http.StatusUnauthorized || errCode(t, rec) != "INVALID_SIGNATURE" {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "http://example.test/v1/webhooks/fakepay", bytes.NewReader(b))
+	rec := httptest.NewRecorder()
+	e.mux.ServeHTTP(rec, req) // tanpa header sama sekali
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("tanpa header: %d %s", rec.Code, rec.Body.String())
+	}
+	if after := e.snap(t, p, ref); after != before {
+		t.Fatalf("keadaan berubah: %+v → %+v", before, after)
+	}
+}
+
+// TC-003-9 (AC-003-4): PAID valid → pembayaran & order PAID, stok terjual, riwayat 'payment'.
+func TestTC003_9_PaidWebhook(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "A", 150000, 2)
+	before := e.snap(t, p, ref)
+	ok200(t, e.send(t, event{"evt-1", ref, "PAID", 300000, "IDR"}))
+	after := e.snap(t, p, ref)
+	if after.OrderStatus != "PAID" || after.PaymentStatus != "PAID" {
+		t.Fatalf("status = %+v", after)
+	}
+	if after.OnHand != before.OnHand-2 || after.Reserved != before.Reserved-2 {
+		t.Fatalf("stok %+v → %+v", before, after)
+	}
+	if n := e.count(t, `SELECT count(*) FROM order_status_history WHERE order_id = $1 AND from_status = 'PENDING_PAYMENT' AND to_status = 'PAID' AND reason = 'payment'`, p.OrderID); n != 1 {
+		t.Fatalf("riwayat PAID = %d", n)
+	}
+	if r := e.eventResult(t, "evt-1"); r != "PROCESSED" {
+		t.Fatalf("result = %s", r)
+	}
+}
+
+// TC-003-10 (AC-003-5): jumlah atau mata uang beda → MISMATCH, order & stok tidak berubah.
+func TestTC003_10_AmountOrCurrencyMismatch(t *testing.T) {
+	e := newEnv(t)
+	for i, ev := range []event{{Amount: 299999, Currency: "IDR"}, {Amount: 300000, Currency: "USD"}} {
+		p, ref := e.pending(t, fmt.Sprintf("M%d", i), 150000, 2)
+		before := e.snap(t, p, ref)
+		ev.EventID, ev.ProviderRef, ev.Status = fmt.Sprintf("evt-m%d", i), ref, "PAID"
+		ok200(t, e.send(t, ev))
+		after := e.snap(t, p, ref)
+		if after.PaymentStatus != "MISMATCH" || after.OrderStatus != "PENDING_PAYMENT" || after.OnHand != before.OnHand || after.Reserved != before.Reserved {
+			t.Errorf("%+v: %+v → %+v", ev, before, after)
+		}
+		if r := e.eventResult(t, ev.EventID); r != "MISMATCH" {
+			t.Errorf("result = %s", r)
+		}
+	}
+}
+
+// TC-003-11 (AC-003-6): FAILED → pembayaran FAILED, order tetap; pembayaran baru boleh.
+func TestTC003_11_FailedThenPayAgain(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "A", 1000, 1)
+	before := e.snap(t, p, ref)
+	ok200(t, e.send(t, event{"evt-f", ref, "FAILED", 1000, "IDR"}))
+	after := e.snap(t, p, ref)
+	if after.PaymentStatus != "FAILED" || after.OrderStatus != "PENDING_PAYMENT" || after.Reserved != before.Reserved {
+		t.Fatalf("%+v → %+v", before, after)
+	}
+	if rec := e.start(p, "pay-key-baru-01"); rec.Code != 201 {
+		t.Fatalf("pembayaran baru: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TC-003-12 (AC-003-7): event sama berurutan dan 10× bersamaan → semua 200, efek tepat sekali, 1 baris event.
+func TestTC003_12_DuplicateEvents(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "A", 1000, 2)
+	before := e.snap(t, p, ref)
+	ev := event{"evt-dup", ref, "PAID", 2000, "IDR"}
+	ok200(t, e.send(t, ev))
+	ok200(t, e.send(t, ev))
+
+	q, ref2 := e.pending(t, "B", 1000, 2)
+	before2 := e.snap(t, q, ref2)
+	ev2 := event{"evt-dup-conc", ref2, "PAID", 2000, "IDR"}
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if rec := e.send(t, ev2); rec.Code != 200 {
+				t.Errorf("bersamaan: %d %s", rec.Code, rec.Body.String())
+			}
+		}()
+	}
+	wg.Wait()
+	for _, c := range []struct {
+		p      placed
+		ref    string
+		before snapshot
+	}{{p, ref, before}, {q, ref2, before2}} {
+		after := e.snap(t, c.p, c.ref)
+		if after.OnHand != c.before.OnHand-2 || after.Reserved != c.before.Reserved-2 || after.OrderStatus != "PAID" {
+			t.Errorf("stok/status %+v → %+v", c.before, after)
+		}
+	}
+	if n := e.count(t, "SELECT count(*) FROM webhook_events WHERE event_id IN ('evt-dup', 'evt-dup-conc')"); n != 2 {
+		t.Fatalf("baris webhook_events = %d", n)
+	}
+}
+
+// TC-003-13 (AC-003-8): order & pembayaran sudah EXPIRED (oleh job) → PAID terlambat = PAID_LATE, stok tetap.
+func TestTC003_13_PaidLate(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "A", 1000, 2)
+	ctx := context.Background()
+	// Simulasi hasil job kedaluwarsa (T4): order EXPIRED, pembayaran EXPIRED, reserved dilepas.
+	for _, q := range []string{
+		"UPDATE orders SET status = 'EXPIRED' WHERE id = '" + p.OrderID + "'",
+		"UPDATE payments SET status = 'EXPIRED' WHERE provider_ref = '" + ref + "'",
+		"UPDATE stock SET reserved = reserved - 2 WHERE product_id = '" + p.ProductID + "'",
+	} {
+		if _, err := e.pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := e.snap(t, p, ref)
+	ok200(t, e.send(t, event{"evt-late", ref, "PAID", 2000, "IDR"}))
+	after := e.snap(t, p, ref)
+	if after.PaymentStatus != "PAID_LATE" || after.OrderStatus != "EXPIRED" || after.OnHand != before.OnHand || after.Reserved != before.Reserved || after.History != before.History {
+		t.Fatalf("%+v → %+v", before, after)
+	}
+	if r := e.eventResult(t, "evt-late"); r != "PAID_LATE" {
+		t.Fatalf("result = %s", r)
+	}
+}
+
+// TC-003-14 (AC-003-9): provider_ref tidak dikenal → 200, UNKNOWN_REFERENCE, tidak ada perubahan lain.
+func TestTC003_14_UnknownReference(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "A", 1000, 1)
+	before := e.snap(t, p, ref)
+	ok200(t, e.send(t, event{"evt-unk", "fp_AAAAAAAAAAAAAAAAAAAAAA", "PAID", 1000, "IDR"}))
+	after := e.snap(t, p, ref)
+	before.Events++
+	if after != before {
+		t.Fatalf("%+v → %+v", before, after)
+	}
+	if r := e.eventResult(t, "evt-unk"); r != "UNKNOWN_REFERENCE" {
+		t.Fatalf("result = %s", r)
+	}
+}
+
+// TC-003-15: event baru untuk pembayaran yang sudah final → IGNORED, pembayaran tetap.
+func TestTC003_15_FinalPaymentIgnored(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "A", 1000, 1)
+	ok200(t, e.send(t, event{"evt-paid", ref, "PAID", 1000, "IDR"}))
+	before := e.snap(t, p, ref)
+	ok200(t, e.send(t, event{"evt-fail-late", ref, "FAILED", 1000, "IDR"}))
+	ok200(t, e.send(t, event{"evt-paid-again", ref, "PAID", 1000, "IDR"}))
+	after := e.snap(t, p, ref)
+	before.Events += 2
+	if after != before {
+		t.Fatalf("%+v → %+v", before, after)
+	}
+	for _, id := range []string{"evt-fail-late", "evt-paid-again"} {
+		if r := e.eventResult(t, id); r != "IGNORED" {
+			t.Errorf("%s result = %s", id, r)
+		}
+	}
+}
+
+// TC-003-19 (AC-003-12): satu baris log per webhook (event_id, hasil, alasan); tanpa rahasia, tanda tangan,
+// body mentah, atau provider_ref.
+func TestTC003_19_WebhookLogsAreClean(t *testing.T) {
+	e := newEnv(t)
+	_, ref := e.pending(t, "A", 1000, 1)
+	var buf bytes.Buffer
+	log, err := logging.New(&buf, "info", "pilot-order", "test", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := logging.WithLogger(context.Background(), log)
+	valid, _ := json.Marshal(event{"evt-log-1", ref, "PAID", 1000, "IDR"})
+	unknown, _ := json.Marshal(event{"evt-log-2", "fp_BBBBBBBBBBBBBBBBBBBBBB", "PAID", 1000, "IDR"})
+	badSig := strings.Repeat("a", 64)
+	recs := []*httptest.ResponseRecorder{
+		e.hook(valid, "", ctx), e.hook(valid, "", ctx), e.hook(valid, badSig, ctx), e.hook(unknown, "", ctx),
+	}
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != len(recs) {
+		t.Fatalf("baris log = %d, ingin %d:\n%s", len(lines), len(recs), buf.String())
+	}
+	want := []string{"processed", "duplicate", "invalid_signature", "unknown_reference"}
+	for i, l := range lines {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("log bukan JSON: %s", l)
+		}
+		if m["msg"] != "webhook" || m["result"] != want[i] || m["reason"] == nil || m["event_id"] == nil {
+			t.Errorf("baris %d = %s", i, l)
+		}
+	}
+	for _, leak := range []string{webhookSecret, badSig, string(valid), ref, "fp_BBBB"} {
+		if strings.Contains(buf.String(), leak) {
+			t.Errorf("log memuat %q", leak)
+		}
+	}
+	for _, r := range recs[:2] {
+		ok200(t, r)
+	}
+}
+
+// TC-003-23: body > 16 KB, field tak dikenal, status di luar enum (bertanda tangan valid) → 400, tanpa perubahan.
+func TestTC003_23_InvalidWebhookBody(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "A", 1000, 1)
+	before := e.snap(t, p, ref)
+	big := []byte(`{"event_id":"evt-big","provider_ref":"` + ref + `","status":"PAID","amount":1000,"currency":"IDR","x":"` + strings.Repeat("a", 17*1024) + `"}`)
+	bodies := map[string][]byte{
+		"17 KB":             big,
+		"field tak dikenal": []byte(`{"event_id":"evt-x","provider_ref":"` + ref + `","status":"PAID","amount":1000,"currency":"IDR","extra":1}`),
+		"status REFUNDED":   []byte(`{"event_id":"evt-r","provider_ref":"` + ref + `","status":"REFUNDED","amount":1000,"currency":"IDR"}`),
+		"field kurang":      []byte(`{"event_id":"evt-k","provider_ref":"` + ref + `","status":"PAID","amount":1000}`),
+		"amount negatif":    []byte(`{"event_id":"evt-n","provider_ref":"` + ref + `","status":"PAID","amount":-1,"currency":"IDR"}`),
+		"event_id kosong":   []byte(`{"event_id":"","provider_ref":"` + ref + `","status":"PAID","amount":1000,"currency":"IDR"}`),
+		"bukan JSON":        []byte(`bukan json`),
+		"dua objek":         []byte(`{"event_id":"a","provider_ref":"b","status":"PAID","amount":1,"currency":"IDR"}{}`),
+	}
+	for name, b := range bodies {
+		rec := e.hook(b, "", context.Background())
+		if rec.Code != http.StatusBadRequest || errCode(t, rec) != "VALIDATION_ERROR" {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	if after := e.snap(t, p, ref); after != before {
+		t.Fatalf("%+v → %+v", before, after)
+	}
+}
+
+// Order sedang dikunci (mis. job) lebih lama dari lock_timeout → 503 cepat; event tidak tercatat sehingga
+// pengiriman ulang penyedia diproses normal.
+func TestWebhookLockTimeoutIsRetryable(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "A", 1000, 1)
+	ctx := context.Background()
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM orders WHERE id = $1 FOR UPDATE", p.OrderID); err != nil {
+		t.Fatal(err)
+	}
+	ev := event{"evt-lock", ref, "PAID", 1000, "IDR"}
+	began := time.Now()
+	rec := e.send(t, ev)
+	elapsed := time.Since(began)
+	_ = tx.Rollback(ctx)
+	if rec.Code != http.StatusServiceUnavailable || errCode(t, rec) != "UNAVAILABLE" {
+		t.Fatalf("saat terkunci: %d %s", rec.Code, rec.Body.String())
+	}
+	if elapsed >= 900*time.Millisecond {
+		t.Fatalf("menunggu %v: lock_timeout 500 ms tidak berlaku", elapsed)
+	}
+	ok200(t, e.send(t, ev))
+	if r := e.eventResult(t, "evt-lock"); r != "PROCESSED" {
+		t.Fatalf("result = %s", r)
+	}
+}
