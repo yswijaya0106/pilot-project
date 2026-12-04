@@ -29,6 +29,8 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB, diambil dari jam sistem (`d
 | 21 | 2026-12-04 | 10:21 | 10:25 | T4 modul katalog (fase 5–6) | Agen (Opus) | 21 test merah (24b95af; TC-001-9 diperkuat setelah lolos terhadap stub) → hijau; cursor keyset, repository 1 query, handler, contract test kin-openapi, rute di `cmd/api` | Lint 0 issue, test hijau (`-race`, 20× berulang), coverage 89,7%, govulncheck bersih; EXPLAIN 1.000 produk: index parsial, 0,06 ms; cacat kontrak OpenAPI sejak PR #2 ditemukan contract test | tidak terukur |
 | 22 | 2026-12-04 | 10:27 | 10:31 | Merge PR #7 (T4) | PO | PR #7 di-merge setelah satu pengingat ("done" pertama dikirim sebelum merge) | Waktu tunggu ±4 menit | — |
 | 23 | 2026-12-04 | 10:32 | 10:35 | T5 load test + runbook | Agen (Opus) | k6 v2.4.0 (checksum diverifikasi), seed 1.000 produk, skrip TC-001-13, workflow `load` (malam, manual, PR katalog), runbook + 5 skenario UAT | Lokal: 200 rps × 60 s, p95 daftar 1,4 ms, detail 0,76 ms, 0 gagal, 0 iterasi terbuang; RSS 24 MB setelah beban (anggaran 128 MB), goroutine kembali 10; skenario UAT U1–U5 sesuai | tidak terukur |
+| 24 | 2026-12-04 | 10:35 | 11:09 | Merge PR #8 (T5) + UAT ringan (G8) | PO | PR #8 di-merge; PO menyatakan selesai ("done") tanpa catatan hasil U1–U5 | Fitur 001 selesai; waktu tunggu 34 menit | — |
+| 25 | 2026-12-04 | 11:10 | 11:11 | Ringkasan pilot fitur 001 | Agen (Opus) | docs/pilot/RINGKASAN-001.md; status TC → dieksekusi-lulus; T5 → selesai | Menunggu review PO | tidak terukur |
 
 ## Friksi standar
 
