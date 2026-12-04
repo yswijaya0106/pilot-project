@@ -27,6 +27,7 @@ const checkoutBody = `{"customer":{"name":"Budi Uji","email":"budi.uji@example.t
 type env struct {
 	pool *pgxpool.Pool
 	mux  *http.ServeMux
+	svc  *payment.Service
 }
 
 func newEnv(t *testing.T) env {
@@ -36,8 +37,9 @@ func newEnv(t *testing.T) env {
 	carts := cart.NewRepository(pool)
 	cart.NewHandler(carts).Register(mux)
 	order.NewHandler(order.NewService(pool, carts), prometheus.NewRegistry()).Register(mux)
-	payment.NewHandler(payment.NewService(pool), payment.NewVerifier(webhookSecret, time.Now), prometheus.NewRegistry()).Register(mux)
-	return env{pool: pool, mux: mux}
+	svc := payment.NewService(pool)
+	payment.NewHandler(svc, payment.NewVerifier(webhookSecret, time.Now), prometheus.NewRegistry()).Register(mux)
+	return env{pool: pool, mux: mux, svc: svc}
 }
 
 func (e env) do(method, target, token, key, payload string) *httptest.ResponseRecorder {

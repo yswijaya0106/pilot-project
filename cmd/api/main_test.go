@@ -31,12 +31,14 @@ func TestHealthzRejectsOtherMethods(t *testing.T) {
 }
 
 // startServer menjalankan run() di goroutine dan mengembalikan alamatnya setelah siap.
-func startServer(t *testing.T, ctx context.Context, logs *bytes.Buffer) (string, <-chan error) {
+func startServer(t *testing.T, ctx context.Context, logs *bytes.Buffer, extra ...string) (string, <-chan error) {
 	t.Helper()
 	dbURL := dbtest.URL(t)
-	getenv := func(k string) string {
-		return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "SHUTDOWN_TIMEOUT": "2s", "DATABASE_URL": dbURL, "FAKEPAY_WEBHOOK_SECRET": testWebhookSecret}[k]
+	vars := map[string]string{"HTTP_ADDR": "127.0.0.1:0", "SHUTDOWN_TIMEOUT": "2s", "DATABASE_URL": dbURL, "FAKEPAY_WEBHOOK_SECRET": testWebhookSecret}
+	for i := 0; i+1 < len(extra); i += 2 {
+		vars[extra[i]] = extra[i+1]
 	}
+	getenv := func(k string) string { return vars[k] }
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, getenv, logs, ready) }()
@@ -100,6 +102,37 @@ func TestRun_ServesAndShutsDownGracefully(t *testing.T) {
 	}
 	if !bytes.Contains(logs.Bytes(), []byte(`"msg":"server stopped"`)) {
 		t.Errorf("log shutdown tidak ditemukan: %s", logs.String())
+	}
+	checkJobLifecycle(t, logs.String())
+}
+
+// checkJobLifecycle: job kedaluwarsa dimulai, dan berhenti sebelum server (dan pool DB) ditutup (ADR 0003).
+func checkJobLifecycle(t *testing.T, logs string) {
+	t.Helper()
+	started := strings.Index(logs, `"msg":"expiry job started"`)
+	stopped := strings.Index(logs, `"msg":"expiry job stopped"`)
+	server := strings.Index(logs, `"msg":"server stopped"`)
+	if started < 0 || stopped < 0 || stopped > server {
+		t.Errorf("siklus hidup job salah (started %d, stopped %d, server stopped %d): %s", started, stopped, server, logs)
+	}
+}
+
+// Kill switch: EXPIRY_JOB_ENABLED=false → job tidak dimulai, layanan tetap melayani.
+func TestRun_ExpiryJobKillSwitch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var logs bytes.Buffer
+	addr, done := startServer(t, ctx, &logs, "EXPIRY_JOB_ENABLED", "false")
+	client := &http.Client{Timeout: 2 * time.Second}
+	if code := get(t, client, "http://"+addr+"/healthz"); code != http.StatusOK {
+		t.Fatalf("GET /healthz = %d", code)
+	}
+	client.CloseIdleConnections()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), `"msg":"expiry job disabled"`) || strings.Contains(logs.String(), `"msg":"expiry job started"`) {
+		t.Fatalf("kill switch tidak berlaku: %s", logs.String())
 	}
 }
 

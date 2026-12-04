@@ -29,7 +29,7 @@ func TestLoad_Defaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	want := Config{Name: "pilot-order", Env: "dev", HTTPAddr: ":8080", LogLevel: "info", ShutdownTimeout: 10 * time.Second, DBMaxConns: 10, WebhookSecret: validSecret}
+	want := Config{Name: "pilot-order", Env: "dev", HTTPAddr: ":8080", LogLevel: "info", ShutdownTimeout: 10 * time.Second, DBMaxConns: 10, WebhookSecret: validSecret, ExpiryJobEnabled: true}
 	if cfg != want {
 		t.Fatalf("Load() = %+v, want %+v", cfg, want)
 	}
@@ -59,6 +59,7 @@ func TestLoad_RejectsInvalidValues(t *testing.T) {
 		"pool bukan angka":        {"DB_MAX_CONNS": "sepuluh"},
 		"pool nol":                {"DB_MAX_CONNS": "0"},
 		"pool di atas 50":         {"DB_MAX_CONNS": "51"},
+		"kill switch bukan bool":  {"EXPIRY_JOB_ENABLED": "mati"},
 	}
 	for name, m := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -117,6 +118,16 @@ func TestTC003_26_WebhookSecretRequired(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "FAKEPAY_WEBHOOK_SECRET") || (v != "" && strings.Contains(err.Error(), v)) {
 			t.Errorf("%s: pesan = %q", name, err.Error())
+		}
+	}
+}
+
+// Kill switch job kedaluwarsa (plan 003, dampak operasional): default aktif; "false" mematikan.
+func TestLoad_ExpiryJobKillSwitch(t *testing.T) {
+	for v, want := range map[string]bool{"": true, "true": true, "false": false} {
+		cfg, err := Load(env(map[string]string{"EXPIRY_JOB_ENABLED": v}))
+		if err != nil || cfg.ExpiryJobEnabled != want {
+			t.Errorf("EXPIRY_JOB_ENABLED=%q: %v, %v", v, cfg.ExpiryJobEnabled, err)
 		}
 	}
 }
