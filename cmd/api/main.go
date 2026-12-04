@@ -19,6 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/yswijaya0106/pilot-project/internal/catalog"
 	"github.com/yswijaya0106/pilot-project/internal/platform/config"
 	"github.com/yswijaya0106/pilot-project/internal/platform/db"
 	"github.com/yswijaya0106/pilot-project/internal/platform/httpx"
@@ -42,11 +43,12 @@ func newRouter() *http.ServeMux {
 }
 
 // newHandler memasang route dan rangkaian middleware (trace, access log, metrik, recover, timeout).
-func newHandler(log *slog.Logger, pinger db.Pinger) http.Handler {
+func newHandler(log *slog.Logger, pool *pgxpool.Pool) http.Handler {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	mux := newRouter()
-	mux.Handle("GET /readyz", db.ReadyHandler(pinger))
+	mux.Handle("GET /readyz", db.ReadyHandler(pool))
+	catalog.NewHandler(catalog.NewRepository(pool)).Register(mux)
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	return httpx.Chain(mux, httpx.Options{Logger: log, Timeout: requestTimeout, Registry: reg})
 }
