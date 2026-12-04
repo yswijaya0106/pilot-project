@@ -18,6 +18,8 @@ type Config struct {
 	DatabaseURL     string // divalidasi saat pool dibuat (db.Open)
 	DBMaxConns      int32
 	WebhookSecret   string // FAKEPAY_WEBHOOK_SECRET; tidak pernah dicetak (lihat String, LogValue)
+	// ExpiryJobEnabled: kill switch job kedaluwarsa (EXPIRY_JOB_ENABLED, default true; ADR 0003).
+	ExpiryJobEnabled bool
 }
 
 var (
@@ -59,6 +61,13 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("FAKEPAY_WEBHOOK_SECRET wajib diisi, minimal %d byte (panjang sekarang %d)", minWebhookSecret, len(v))
 	}
 	cfg.WebhookSecret = v
+	switch getenv("EXPIRY_JOB_ENABLED") {
+	case "", "true":
+		cfg.ExpiryJobEnabled = true
+	case "false":
+	default:
+		return Config{}, fmt.Errorf("EXPIRY_JOB_ENABLED harus true atau false")
+	}
 	return cfg, nil
 }
 
@@ -117,6 +126,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("database_url", redact(c.DatabaseURL)),
 		slog.Int("db_max_conns", int(c.DBMaxConns)),
 		slog.String("webhook_secret", redact(c.WebhookSecret)),
+		slog.Bool("expiry_job_enabled", c.ExpiryJobEnabled),
 	)
 }
 

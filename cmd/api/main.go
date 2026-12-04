@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -46,8 +47,7 @@ func newRouter() *http.ServeMux {
 }
 
 // newHandler memasang route dan rangkaian middleware (trace, access log, metrik, recover, timeout).
-func newHandler(log *slog.Logger, pool *pgxpool.Pool, webhookSecret string) http.Handler {
-	reg := prometheus.NewRegistry()
+func newHandler(log *slog.Logger, pool *pgxpool.Pool, webhookSecret string, reg *prometheus.Registry) http.Handler {
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	mux := newRouter()
 	mux.Handle("GET /readyz", db.ReadyHandler(pool))
@@ -77,13 +77,17 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 	}
 	defer pool.Close()
 
+	reg := prometheus.NewRegistry()
+	stopJob := startExpiryJob(ctx, log, cfg, pool, reg)
+	defer stopJob() // job berhenti sebelum pool ditutup (defer berjalan terbalik)
+
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", cfg.HTTPAddr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", cfg.HTTPAddr, err)
 	}
 	srv := &http.Server{
-		Handler:           newHandler(log, pool, cfg.WebhookSecret),
+		Handler:           newHandler(log, pool, cfg.WebhookSecret, reg),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -109,8 +113,31 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 	if err := shutdown(shutdownCtx, srv, errc); err != nil {
 		return err
 	}
+	stopJob()
 	log.InfoContext(shutdownCtx, "server stopped")
 	return nil
+}
+
+// startExpiryJob menjalankan job kedaluwarsa (ADR 0003) kecuali dimatikan lewat EXPIRY_JOB_ENABLED=false.
+// Fungsi stop membatalkan job dan menunggu putaran berjalan selesai; aman dipanggil lebih dari sekali.
+func startExpiryJob(ctx context.Context, log *slog.Logger, cfg config.Config, pool *pgxpool.Pool, reg prometheus.Registerer) func() {
+	if !cfg.ExpiryJobEnabled {
+		log.WarnContext(ctx, "expiry job disabled")
+		return func() {}
+	}
+	job := payment.NewJob(payment.NewService(pool), payment.ExpiryInterval, reg)
+	jobCtx, cancel := context.WithCancel(logging.WithLogger(ctx, log))
+	done := make(chan struct{})
+	go func() { defer close(done); job.Run(jobCtx) }()
+	log.InfoContext(ctx, "expiry job started", "interval", payment.ExpiryInterval.String())
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			<-done
+			log.InfoContext(context.WithoutCancel(ctx), "expiry job stopped")
+		})
+	}
 }
 
 // openDatabase membuat pool dan menjalankan migrasi yang belum diterapkan.

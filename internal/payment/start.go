@@ -215,7 +215,9 @@ func mapDBError(err error) error {
 	if errors.As(err, &pgErr) {
 		switch {
 		case pgErr.Code == "55P03" || pgErr.Code == "40P01" || pgErr.Code == "57014":
-			return ErrUnavailable
+			// SQLSTATE dipertahankan di pesan untuk diagnosis log (review security T4 saran 5); klien tetap
+			// menerima pesan generik dari handler.
+			return fmt.Errorf("%w (SQLSTATE %s)", ErrUnavailable, pgErr.Code)
 		case pgErr.Code == "23505" && pgErr.ConstraintName == "payments_one_active_per_order":
 			return ErrPaymentInProgress
 		}
