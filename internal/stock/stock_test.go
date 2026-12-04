@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -174,4 +175,90 @@ func reserveOneEach(t *testing.T, pool *pgxpool.Pool, order []string) error {
 		}
 		return stock.Reserve(context.Background(), tx, lines)
 	})
+}
+
+// Review T1 temuan 3: bukti deterministik kunci berurutan. Tx A memegang produk dengan id terkecil; Tx B memanggil
+// LockOrdered([terbesar, terkecil]) dan harus tertahan di produk terkecil TANPA sudah mengunci yang terbesar.
+func TestLockOrderedLocksInProductIDOrder(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	x, y := product(t, pool, "X", 10, 0), product(t, pool, "Y", 10, 0)
+	var lo, hi string
+	if err := pool.QueryRow(ctx, "SELECT min(product_id::text), max(product_id::text) FROM stock WHERE product_id IN ($1, $2)", x, y).Scan(&lo, &hi); err != nil {
+		t.Fatal(err)
+	}
+	txA, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = txA.Rollback(ctx) }()
+	if _, err := txA.Exec(ctx, "SELECT 1 FROM stock WHERE product_id = $1 FOR UPDATE", lo); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- inTx(t, pool, func(tx pgx.Tx) error {
+			_, err := stock.LockOrdered(ctx, tx, []string{hi, lo})
+			return err
+		})
+	}()
+	// Tunggu sampai Tx B benar-benar menunggu kunci (terlihat di pg_stat_activity).
+	waitForLockWaiter(t, pool)
+	var free bool
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "SELECT 1 FROM stock WHERE product_id = $1 FOR UPDATE NOWAIT", hi)
+		free = err == nil
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !free {
+		t.Fatal("produk dengan id terbesar sudah dikunci sebelum id terkecil: LockOrdered tidak mengunci berurutan")
+	}
+	_ = txA.Rollback(ctx)
+	if err := <-done; err != nil {
+		t.Fatalf("LockOrdered setelah kunci dilepas: %v", err)
+	}
+}
+
+func waitForLockWaiter(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		_ = pool.QueryRow(context.Background(), "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FROM stock s%'").Scan(&n)
+		if n > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("transaksi B tidak pernah menunggu kunci")
+}
+
+// Review T1 saran 4: operasi yang tidak mengenai semua baris (produk tanpa stok, id ganda) harus gagal.
+func TestOperationsFailWhenRowsMissingOrDuplicated(t *testing.T) {
+	pool := dbtest.New(t)
+	a := product(t, pool, "A", 10, 5)
+	missing := "0b9a4f3e-8a2c-4d1e-9f00-1234567890ab"
+	cases := map[string][]stock.Line{
+		"produk tanpa baris stok": {{ProductID: a, Quantity: 1}, {ProductID: missing, Quantity: 1}},
+		"id ganda":                {{ProductID: a, Quantity: 1}, {ProductID: a, Quantity: 1}},
+	}
+	for name, lines := range cases {
+		for op, fn := range map[string]func(context.Context, pgx.Tx, []stock.Line) error{"reserve": stock.Reserve, "release": stock.Release, "sell": stock.Sell} {
+			err := inTx(t, pool, func(tx pgx.Tx) error {
+				if _, err := stock.LockOrdered(context.Background(), tx, []string{a, missing}); err != nil {
+					return err
+				}
+				return fn(context.Background(), tx, lines)
+			})
+			if err == nil {
+				t.Errorf("%s / %s: error = nil", name, op)
+			}
+		}
+	}
+	if l := level(t, pool, a); l != (stock.Level{OnHand: 10, Reserved: 5}) {
+		t.Fatalf("stok berubah: %+v", l)
+	}
 }

@@ -1,7 +1,9 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +58,8 @@ func TestLoad_RejectsInvalidValues(t *testing.T) {
 	}
 }
 
-// TC-003-26 (bagian konfigurasi): rahasia webhook dibaca, yang terlalu pendek ditolak, dan tidak pernah tercetak.
+// Rahasia webhook dibaca, yang terlalu pendek ditolak, dan tidak pernah tercetak. Kewajiban rahasia saat startup
+// (TC-003-26) diuji di T3 saat endpoint webhook disambungkan.
 func TestLoad_WebhookSecret(t *testing.T) {
 	secret := strings.Repeat("s", 32)
 	cfg, err := Load(env(map[string]string{"FAKEPAY_WEBHOOK_SECRET": secret}))
@@ -72,5 +75,24 @@ func TestLoad_WebhookSecret(t *testing.T) {
 	}
 	if s := fmt.Sprintf("%v %+v", cfg, cfg); strings.Contains(s, secret) {
 		t.Fatalf("Config tercetak beserta rahasia: %s", s)
+	}
+}
+
+// Review T1 temuan 2: logger JSON proyek mengabaikan String(); Config harus tersensor lewat LogValue.
+func TestConfigNeverLoggedWithSecrets(t *testing.T) {
+	secret := strings.Repeat("z", 40)
+	cfg, err := Load(env(map[string]string{"FAKEPAY_WEBHOOK_SECRET": secret, "DATABASE_URL": "postgres://pilot:sandi-rahasia@db/pilot"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("start", "config", cfg, "config_ptr", &cfg)
+	for _, leak := range []string{secret, "sandi-rahasia"} {
+		if strings.Contains(buf.String(), leak) {
+			t.Fatalf("log memuat rahasia: %s", buf.String())
+		}
+	}
+	if !strings.Contains(buf.String(), "pilot-order") {
+		t.Fatalf("log Config kosong; redaksi terlalu agresif: %s", buf.String())
 	}
 }

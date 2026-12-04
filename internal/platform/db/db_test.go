@@ -370,4 +370,5 @@ func TestMigration0004_PaymentConstraints(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO webhook_events (event_id, result) VALUES ('evt-1', 'PROCESSED')"); err == nil {
 		t.Error("event_id duplikat diterima")
 	}
+	checkViolation(t, pool, "result webhook tidak dikenal", "INSERT INTO webhook_events (event_id, result) VALUES ('evt-2', 'processd')")
 }
