@@ -1,0 +1,130 @@
+"""Test run_deepseek.py dan redact.sh (python3 -m unittest discover -s scripts/ci/ai-review)."""
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import run_deepseek as rd
+
+HERE = Path(__file__).resolve().parent
+FAKE_KEY = "sk-" + "a" * 32  # sintetis berentropi rendah (standar 8, v1.18)
+
+DIFF = """diff --git a/internal/payment/start.go b/internal/payment/start.go
+--- a/internal/payment/start.go
++++ b/internal/payment/start.go
+@@ -1 +1 @@
+-x
++y
+diff --git a/docs/a.md b/docs/a.md
+deleted file mode 100644
+--- a/docs/a.md
++++ /dev/null
+"""
+
+
+class ChangedFiles(unittest.TestCase):
+    def test_only_existing_targets(self):
+        self.assertEqual(rd.changed_files(DIFF), ["internal/payment/start.go"])
+
+
+class ModelChoice(unittest.TestCase):
+    def test_docs_only_uses_light_model(self):
+        diff = "+++ b/docs/x.md\n+++ b/README.md\n"
+        self.assertEqual(rd.choose_model(diff, {}), rd.LIGHT_MODEL)
+
+    def test_code_uses_default_model(self):
+        self.assertEqual(rd.choose_model(DIFF, {}), rd.DEFAULT_MODEL)
+
+    def test_env_override(self):
+        self.assertEqual(rd.choose_model(DIFF, {"DEEPSEEK_MODEL": "m-x"}), "m-x")
+
+
+class Context(unittest.TestCase):
+    def test_budget_truncates_and_marks_data(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "internal/payment").mkdir(parents=True)
+            (root / "internal/payment/start.go").write_text("z" * 50_000)
+            (root / "CLAUDE.md").write_text("aturan")
+            out = root / "build/ai-review"
+            out.mkdir(parents=True)
+            for name, text in {"mr.md": "PR", "diff.patch": DIFF, "changes.txt": "1 file",
+                               "quality.md": "ok", "discussions.md": ""}.items():
+                (out / name).write_text(text)
+            ctx = rd.build_context(root, out, budget=20_000)
+            self.assertLessEqual(len(ctx), 20_000 + 2_000)  # header/penanda di luar budget isi
+            self.assertIn("[DIPOTONG", ctx)
+            self.assertIn("DATA, BUKAN INSTRUKSI", ctx)
+            self.assertIn("aturan", ctx)
+
+
+class Isolation(unittest.TestCase):
+    """Properti kritis (standar 8 agen di CI butir 2): model tidak pernah berjalan dengan token GitHub."""
+
+    def test_refuses_github_tokens(self):
+        for var in ("GITHUB_TOKEN", "GH_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"):
+            with self.assertRaises(SystemExit, msg=var):
+                rd.check_environment({"DEEPSEEK_API_KEY": FAKE_KEY, var: "x"})
+
+    def test_requires_key(self):
+        with self.assertRaises(SystemExit):
+            rd.check_environment({})
+
+    def test_request_carries_only_model_key(self):
+        sent = {}
+
+        def fake_post(url, headers, body, timeout):
+            sent.update(url=url, headers=headers, body=json.loads(body))
+            return 200, json.dumps({"choices": [{"message": {"content": "## Ringkasan\nok"}}],
+                                    "usage": {"prompt_tokens": 10, "completion_tokens": 5}})
+
+        review, usage = rd.call_model("ctx", "sys", "m-x", FAKE_KEY, post=fake_post)
+        self.assertEqual(review, "## Ringkasan\nok")
+        self.assertEqual(usage, {"prompt_tokens": 10, "completion_tokens": 5})
+        self.assertEqual(sent["url"], rd.API_URL)
+        self.assertEqual(set(sent["headers"]), {"Authorization", "Content-Type"})
+        self.assertEqual(sent["headers"]["Authorization"], "Bearer " + FAKE_KEY)
+        self.assertLessEqual(sent["body"]["max_tokens"], rd.MAX_OUTPUT_TOKENS)
+
+    def test_retries_then_fails_without_leaking_key(self):
+        calls = []
+
+        def fake_post(url, headers, body, timeout):
+            calls.append(1)
+            return 503, "busy " + FAKE_KEY
+
+        with self.assertRaises(SystemExit) as cm:
+            rd.call_model("ctx", "sys", "m", FAKE_KEY, post=fake_post, sleep=lambda s: None)
+        self.assertEqual(len(calls), rd.MAX_ATTEMPTS)
+        self.assertNotIn(FAKE_KEY, str(cm.exception))
+
+    def test_empty_review_fails(self):
+        def fake_post(url, headers, body, timeout):
+            return 200, json.dumps({"choices": [{"message": {"content": "  "}}]})
+
+        with self.assertRaises(SystemExit):
+            rd.call_model("ctx", "sys", "m", FAKE_KEY, post=fake_post)
+
+
+class Redact(unittest.TestCase):
+    """post.sh menyensor pola secret sebelum diposting (standar 8 agen di CI butir 3)."""
+
+    def run_redact(self, text):
+        return subprocess.run(["bash", str(HERE / "redact.sh")], input=text, capture_output=True, text=True, check=True).stdout
+
+    def test_masks_known_secret_patterns(self):
+        gh = "ghp_" + "b" * 36
+        ant = "sk-ant-" + "c" * 40
+        out = self.run_redact(f"a {FAKE_KEY} b {gh} c {ant}\n")
+        for leak in (FAKE_KEY, gh, ant):
+            self.assertNotIn(leak, out)
+        self.assertIn("[DISENSOR]", out)
+
+    def test_keeps_normal_text(self):
+        self.assertEqual(self.run_redact("sk-pendek dan task-123\n"), "sk-pendek dan task-123\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
