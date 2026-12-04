@@ -136,7 +136,7 @@ idempotency_keys: + index (created_at)
 ### State machine
 | Entitas | Dari | Ke | Pemicu |
 |---|---|---|---|
-| Order | `PENDING_PAYMENT` | `PAID` | Webhook PAID valid, jumlah cocok, belum kedaluwarsa |
+| Order | `PENDING_PAYMENT` | `PAID` | Webhook PAID valid, jumlah cocok, order belum `EXPIRED` (status; order yang lewat `expires_at` tetapi belum disentuh job tetap diterima — keputusan PO 2026-12-04 di sesi, review security T3) |
 | Order | `PENDING_PAYMENT` | `EXPIRED` | Job |
 | Payment | — | `PENDING` | Mulai bayar |
 | Payment | `PENDING` | `PAID` / `FAILED` / `MISMATCH` / `PAID_LATE` | Webhook |
