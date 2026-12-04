@@ -26,31 +26,39 @@ func TestHealthzRejectsOtherMethods(t *testing.T) {
 	}
 }
 
-func TestRun_ServesAndShutsDownGracefully(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+// startServer menjalankan run() di goroutine dan mengembalikan alamatnya setelah siap.
+func startServer(t *testing.T, ctx context.Context, logs *bytes.Buffer) (string, <-chan error) {
+	t.Helper()
 	getenv := func(k string) string {
 		return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "SHUTDOWN_TIMEOUT": "2s"}[k]
 	}
-	var logs bytes.Buffer
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, getenv, &logs, ready) }()
-
-	var addr string
+	go func() { done <- run(ctx, getenv, logs, ready) }()
 	select {
-	case addr = <-ready:
+	case addr := <-ready:
+		return addr, done
 	case err := <-done:
 		t.Fatalf("run() berhenti sebelum siap: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("run() tidak siap dalam 5 detik (constitution 10: startup ≤ 5 s)")
 	}
+	return "", nil
+}
+
+func TestRun_ServesAndShutsDownGracefully(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var logs bytes.Buffer
+	addr, done := startServer(t, ctx, &logs)
 
 	resp, err := http.Get("http://" + addr + "/healthz")
 	if err != nil {
 		t.Fatalf("GET /healthz: %v", err)
 	}
-	resp.Body.Close()
+	if err := resp.Body.Close(); err != nil {
+		t.Fatalf("tutup body: %v", err)
+	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /healthz = %d, want 200", resp.StatusCode)
 	}

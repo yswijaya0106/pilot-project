@@ -82,3 +82,17 @@ func TestFrom_ReturnsContextLoggerOrDefault(t *testing.T) {
 		t.Fatal("From tidak mengembalikan logger yang disimpan di context")
 	}
 }
+
+func TestNew_DoesNotRedactSafeFieldsContainingSensitiveSubstrings(t *testing.T) {
+	var buf bytes.Buffer
+	l, _ := New(&buf, "info", "s", "v", "e")
+	l.Info("order", "shipping_method", "reguler", "opinion_score", 4, "x_api_key", "k-123")
+
+	m := decode(t, &buf)
+	if m["shipping_method"] != "reguler" || m["opinion_score"] != float64(4) {
+		t.Errorf("field aman tersensor: %v", m)
+	}
+	if m["x_api_key"] != "[REDACTED]" {
+		t.Errorf("x_api_key = %v, want [REDACTED]", m["x_api_key"])
+	}
+}
