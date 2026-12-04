@@ -1,0 +1,24 @@
+# Go
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Lingkungan & rahasia (standar §8)
+.env
+.env.*
+!.env.example
+**/secrets/
+
+# Editor & OS
+.DS_Store
+.idea/
+.vscode/
+
+# Graf kode (standar 4.4 aturan 7)
+graphify-out/
+.code-review-graph/
+
+# Claude Code lokal
+.claude/settings.local.json
