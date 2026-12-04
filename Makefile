@@ -7,7 +7,8 @@ build:
 	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/api ./cmd/api
 
 test:
-	go test -race -count=1 ./...
+	go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+	go tool cover -func=coverage.out | tail -1
 
 lint:
 	test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; }

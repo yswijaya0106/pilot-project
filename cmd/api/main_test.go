@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/yswijaya0106/pilot-project/internal/platform/db/dbtest"
 )
 
 // TC-001-16 (AC-001-11): liveness mengembalikan 200 selama proses hidup.
@@ -29,8 +32,9 @@ func TestHealthzRejectsOtherMethods(t *testing.T) {
 // startServer menjalankan run() di goroutine dan mengembalikan alamatnya setelah siap.
 func startServer(t *testing.T, ctx context.Context, logs *bytes.Buffer) (string, <-chan error) {
 	t.Helper()
+	dbURL := dbtest.URL(t)
 	getenv := func(k string) string {
-		return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "SHUTDOWN_TIMEOUT": "2s"}[k]
+		return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "SHUTDOWN_TIMEOUT": "2s", "DATABASE_URL": dbURL}[k]
 	}
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
@@ -46,22 +50,37 @@ func startServer(t *testing.T, ctx context.Context, logs *bytes.Buffer) (string,
 	return "", nil
 }
 
+// get membaca body sampai habis lalu menutupnya, agar koneksi keep-alive dipakai ulang dan tidak ada koneksi
+// "baru tanpa request" yang menahan Shutdown sampai 5 detik (perilaku net/http; penyebab test flaky 3/30).
+func get(t *testing.T, c *http.Client, url string) int {
+	t.Helper()
+	resp, err := c.Get(url)
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		t.Fatalf("baca body %s: %v", url, err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Fatalf("tutup body %s: %v", url, err)
+	}
+	return resp.StatusCode
+}
+
 func TestRun_ServesAndShutsDownGracefully(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var logs bytes.Buffer
 	addr, done := startServer(t, ctx, &logs)
+	client := &http.Client{Timeout: 2 * time.Second}
 
-	resp, err := http.Get("http://" + addr + "/healthz")
-	if err != nil {
-		t.Fatalf("GET /healthz: %v", err)
+	if code := get(t, client, "http://"+addr+"/healthz"); code != http.StatusOK {
+		t.Fatalf("GET /healthz = %d, want 200", code)
 	}
-	if err := resp.Body.Close(); err != nil {
-		t.Fatalf("tutup body: %v", err)
+	if code := get(t, client, "http://"+addr+"/readyz"); code != http.StatusOK {
+		t.Fatalf("GET /readyz = %d, want 200", code)
 	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /healthz = %d, want 200", resp.StatusCode)
-	}
+	client.CloseIdleConnections()
 
 	cancel()
 	select {
@@ -77,5 +96,27 @@ func TestRun_ServesAndShutsDownGracefully(t *testing.T) {
 	}
 	if !bytes.Contains(logs.Bytes(), []byte(`"msg":"server stopped"`)) {
 		t.Errorf("log shutdown tidak ditemukan: %s", logs.String())
+	}
+}
+
+func TestRun_FailsFastWithoutUsableDatabase(t *testing.T) {
+	cases := map[string]string{
+		"tanpa DATABASE_URL":      "",
+		"database tidak tersedia": "postgres://pilot@127.0.0.1:1/tidak_ada?sslmode=disable&connect_timeout=1",
+	}
+	for name, url := range cases {
+		t.Run(name, func(t *testing.T) {
+			getenv := func(k string) string { return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "DATABASE_URL": url}[k] }
+			done := make(chan error, 1)
+			go func() { done <- run(context.Background(), getenv, io.Discard, nil) }()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("run() error = nil, want error")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("run() tidak gagal cepat (≤ 5 s) tanpa database")
+			}
+		})
 	}
 }

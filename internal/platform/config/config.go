@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -13,6 +14,8 @@ type Config struct {
 	HTTPAddr        string
 	LogLevel        string
 	ShutdownTimeout time.Duration
+	DatabaseURL     string // divalidasi saat pool dibuat (db.Open)
+	DBMaxConns      int32
 }
 
 var (
@@ -30,6 +33,8 @@ func Load(getenv func(string) string) (Config, error) {
 		HTTPAddr:        orDefault(getenv("HTTP_ADDR"), ":8080"),
 		LogLevel:        orDefault(getenv("LOG_LEVEL"), "info"),
 		ShutdownTimeout: 10 * time.Second,
+		DatabaseURL:     getenv("DATABASE_URL"),
+		DBMaxConns:      10,
 	}
 	if !validEnvs[cfg.Env] {
 		return Config{}, fmt.Errorf("APP_ENV %q tidak dikenal", cfg.Env)
@@ -37,15 +42,11 @@ func Load(getenv func(string) string) (Config, error) {
 	if !validLevels[cfg.LogLevel] {
 		return Config{}, fmt.Errorf("LOG_LEVEL %q tidak dikenal", cfg.LogLevel)
 	}
-	if v := getenv("SHUTDOWN_TIMEOUT"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil {
-			return Config{}, fmt.Errorf("SHUTDOWN_TIMEOUT: %w", err)
-		}
-		if d <= 0 || d > maxShutdownTimeout {
-			return Config{}, fmt.Errorf("SHUTDOWN_TIMEOUT %s di luar rentang (0, %s]", d, maxShutdownTimeout)
-		}
-		cfg.ShutdownTimeout = d
+	if err := parseShutdownTimeout(getenv("SHUTDOWN_TIMEOUT"), &cfg); err != nil {
+		return Config{}, err
+	}
+	if err := parseMaxConns(getenv("DB_MAX_CONNS"), &cfg); err != nil {
+		return Config{}, err
 	}
 	return cfg, nil
 }
@@ -55,4 +56,31 @@ func orDefault(v, def string) string {
 		return def
 	}
 	return v
+}
+
+func parseShutdownTimeout(v string, cfg *Config) error {
+	if v == "" {
+		return nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return fmt.Errorf("SHUTDOWN_TIMEOUT: %w", err)
+	}
+	if d <= 0 || d > maxShutdownTimeout {
+		return fmt.Errorf("SHUTDOWN_TIMEOUT %s di luar rentang (0, %s]", d, maxShutdownTimeout)
+	}
+	cfg.ShutdownTimeout = d
+	return nil
+}
+
+func parseMaxConns(v string, cfg *Config) error {
+	if v == "" {
+		return nil
+	}
+	n, err := strconv.ParseInt(v, 10, 32)
+	if err != nil || n < 1 || n > 50 {
+		return fmt.Errorf("DB_MAX_CONNS %q harus bilangan 1..50", v)
+	}
+	cfg.DBMaxConns = int32(n)
+	return nil
 }
