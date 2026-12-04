@@ -51,14 +51,13 @@ def changed_files(diff):
 
 def choose_model(diff, env):
     """Routing sederhana (standar 4.2): hanya dokumen → model ringan; selain itu model bawaan."""
-    if env.get("DEEPSEEK_MODEL"):
-        if env["DEEPSEEK_MODEL"] not in ALLOWED_MODELS:
-            raise SystemExit(f"DEEPSEEK_MODEL harus salah satu dari {', '.join(ALLOWED_MODELS)}")
-        return env["DEEPSEEK_MODEL"]
-    paths = changed_files(diff)
-    if not any(CODE_EXT.search(p) or RISKY_PATH.search(p) for p in paths):
-        return LIGHT_MODEL
-    return DEFAULT_MODEL
+    override = env.get("DEEPSEEK_MODEL")
+    if override and override not in ALLOWED_MODELS:
+        raise SystemExit(f"DEEPSEEK_MODEL harus salah satu dari {', '.join(ALLOWED_MODELS)}")
+    risky = any(CODE_EXT.search(p) or RISKY_PATH.search(p) for p in changed_files(diff))
+    if risky:
+        return DEFAULT_MODEL  # override tidak bisa menurunkan model untuk kode/area berisiko (review AI PR #27 run 5)
+    return override or LIGHT_MODEL
 
 
 def choose_effort(env):
