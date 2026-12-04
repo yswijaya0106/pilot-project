@@ -38,7 +38,12 @@ class ModelChoice(unittest.TestCase):
         self.assertEqual(rd.choose_model(DIFF, {}), rd.DEFAULT_MODEL)
 
     def test_env_override(self):
-        self.assertEqual(rd.choose_model(DIFF, {"DEEPSEEK_MODEL": "m-x"}), "m-x")
+        self.assertEqual(rd.choose_model(DIFF, {"DEEPSEEK_MODEL": "deepseek-flash"}), "deepseek-flash")
+
+    def test_env_model_must_be_allowed(self):
+        # Review AI PR #27 saran 5: hanya model yang terdokumentasi (dan di-pin di sini) yang boleh dipakai.
+        with self.assertRaises(SystemExit):
+            rd.choose_model(DIFF, {"DEEPSEEK_MODEL": "model-sembarang"})
 
 
 class Context(unittest.TestCase):
@@ -54,7 +59,7 @@ class Context(unittest.TestCase):
                                "quality.md": "ok", "discussions.md": ""}.items():
                 (out / name).write_text(text)
             ctx = rd.build_context(root, out, budget=20_000)
-            self.assertLessEqual(len(ctx), 20_000 + 2_000)  # header/penanda di luar budget isi
+            self.assertLessEqual(len(ctx), 20_000)  # review AI PR #27 temuan 4: budget adalah batas keras
             self.assertIn("[DIPOTONG", ctx)
             self.assertIn("DATA, BUKAN INSTRUKSI", ctx)
             self.assertIn("aturan", ctx)
@@ -135,6 +140,26 @@ class Isolation(unittest.TestCase):
         self.assertEqual(rd.choose_effort({"DEEPSEEK_REASONING_EFFORT": "high"}), "high")
         with self.assertRaises(SystemExit):
             rd.choose_effort({"DEEPSEEK_REASONING_EFFORT": "maksimal"})
+
+    def test_network_errors_are_retried_then_fail_cleanly(self):
+        # Review AI PR #27 temuan 3: URLError/timeout ikut retry dan berakhir dengan pesan ringkas (bukan traceback).
+        import socket
+        import urllib.error
+        for exc in (urllib.error.URLError("dns"), TimeoutError("lambat"), socket.timeout("lambat")):
+            calls = []
+
+            def fake_post(url, headers, body, timeout, exc=exc):
+                calls.append(1)
+                raise exc
+
+            with self.assertRaises(SystemExit, msg=type(exc).__name__):
+                rd.call_model("ctx", "sys", "m", FAKE_KEY, post=fake_post, sleep=lambda s: None)
+            self.assertEqual(len(calls), rd.MAX_ATTEMPTS)
+
+    def test_invalid_json_fails_cleanly(self):
+        # Review AI PR #27 saran 7.
+        with self.assertRaises(SystemExit):
+            rd.call_model("ctx", "sys", "m", FAKE_KEY, post=lambda *a: (200, "<html>bukan json"))
 
     def test_empty_review_fails(self):
         def fake_post(url, headers, body, timeout):
