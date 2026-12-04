@@ -32,6 +32,7 @@ paths:
                   next_cursor:
                     type: [string, "null"]
         "400": { $ref: "#/components/responses/ValidationError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /v1/products/{id}:
     get:
       operationId: getProduct
@@ -48,6 +49,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Product" }
         "400": { $ref: "#/components/responses/ValidationError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
         "404":
           description: Produk tidak ada atau nonaktif (`PRODUCT_NOT_FOUND`)
           content:
@@ -93,11 +95,16 @@ components:
           type: object
           required: [code, message]
           properties:
-            code: { type: string, enum: [VALIDATION_ERROR, PRODUCT_NOT_FOUND, INTERNAL] }
+            code: { type: string, enum: [VALIDATION_ERROR, PRODUCT_NOT_FOUND, INTERNAL, UNAVAILABLE] }
             message: { type: string }
   responses:
     ValidationError:
       description: Input tidak valid (`VALIDATION_ERROR`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unavailable:
+      description: Permintaan melebihi batas waktu 2 s (`UNAVAILABLE`); aman diulang karena endpoint hanya baca
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

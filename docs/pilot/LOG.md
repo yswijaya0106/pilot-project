@@ -21,6 +21,8 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB, diambil dari jam sistem (`d
 | 13 | 2026-12-04 | 09:44 | 09:47 | T1 walking skeleton (fase 5–6) | Agen (Opus) | 11 test merah (commit a3bcd03) → implementasi hijau (da195c7); 1 bug redaksi log ditemukan lewat test baru; 4 temuan golangci-lint + 1 kompleksitas diperbaiki | Test hijau (`-race`), lint 0 issue, coverage 85,5%; binary diuji: /healthz 200, SIGTERM exit 0 | tidak terukur |
 | 14 | 2026-12-04 | 09:50 | 09:50 | PR T1 dibuka ke `main` | Agen (Opus) | PR T1 | Menunggu review PO; T2 dimulai setelah T1 di-merge | — |
 | 15 | 2026-12-04 | 09:52 | 09:53 | G5 gagal di CI PR T1: govulncheck menemukan 6 kerentanan standard library Go 1.27.1 (mis. GO-2026-6859, GO-2026-6617) | CI + agen (Opus) | `go.mod` dinaikkan ke go 1.27.4 | govulncheck lokal: tidak ada kerentanan; test hijau. Bukti gerbang G5 bekerja sebelum merge | tidak terukur |
+| 16 | 2026-12-04 | 09:53 | 09:55 | Merge PR #4 (T1) | PO | PR #4 di-merge | Waktu tunggu ±2 menit setelah CI hijau | — |
+| 17 | 2026-12-04 | 09:55 | 10:02 | T2 middleware HTTP (fase 5–6) | Agen (Opus) | 13 test merah (adbf0da) → hijau; apperr, trace, access log, recover, timeout, metrik, `/metrics`; kontrak +`UNAVAILABLE` 503 | Lint 0 issue, test hijau (`-race`), coverage 90,6%, govulncheck bersih; 1 cacat desain (route template hilang karena salinan request) ditemukan saat membaca ulang sebelum test dijalankan dan ditangkap TC-001-14 | tidak terukur |
 
 ## Friksi standar
 
