@@ -1,5 +1,6 @@
-# TC-001-13 (AC-001-9) dan TC-002-30 (AC-002-15): load test katalog dan checkout. Tidak berjalan di setiap PR (standar 7.2 tingkatan pipeline):
-# terjadwal tiap malam, manual, dan pada PR yang mengubah skrip load test atau modul katalog.
+# TC-001-13 (AC-001-9), TC-002-30 (AC-002-15), TC-003-21 (AC-003-14): load test katalog, checkout, dan webhook pembayaran.
+# Tidak berjalan di setiap PR (standar 7.2 tingkatan pipeline): terjadwal tiap malam, manual, dan pada PR yang mengubah
+# skrip load test, migrasi, atau modul di jalur beban.
 name: load
 
 on:
@@ -7,7 +8,8 @@ on:
   schedule:
     - cron: "0 19 * * *" # 02:00 WIB
   pull_request:
-    paths: ["loadtest/**", ".github/workflows/load.yml", "internal/catalog/**", "internal/cart/**", "internal/order/**"]
+    paths: ["loadtest/**", ".github/workflows/load.yml", "migrations/**", "internal/catalog/**", "internal/cart/**", "internal/order/**",
+            "internal/payment/**", "internal/stock/**", "internal/idempotency/**"]
 
 permissions:
   contents: read
@@ -55,6 +57,16 @@ jobs:
         run: BASE_URL=http://127.0.0.1:8080 k6 run --no-color loadtest/catalog.js | tee k6.txt
       - name: load test checkout 50/detik × 60 s (+ /readyz tiap detik)
         run: BASE_URL=http://127.0.0.1:8080 k6 run --no-color loadtest/checkout.js | tee -a k6.txt
+      - name: seed 3.000 pembayaran PENDING sintetis
+        run: psql -h localhost -U pilot -d pilot_load -q -v ON_ERROR_STOP=1 -f loadtest/seed-payments.sql
+      - name: load test webhook 50/detik × 60 s (HMAC dihitung di k6, + /readyz tiap detik)
+        run: BASE_URL=http://127.0.0.1:8080 k6 run --no-color loadtest/webhook.js | tee -a k6.txt
+      - name: invarian pembayaran setelah beban (3.000 PAID tepat sekali)
+        run: |
+          paid=$(psql -h localhost -U pilot -d pilot_load -tAc "SELECT count(*) FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.provider_ref LIKE 'fp_lt%' AND p.status = 'PAID' AND o.status = 'PAID'")
+          events=$(psql -h localhost -U pilot -d pilot_load -tAc "SELECT count(*) FROM webhook_events WHERE event_id LIKE 'lt-evt-%' AND result = 'PROCESSED'")
+          echo "pembayaran PAID: $paid, webhook PROCESSED: $events" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$paid" = "3000" && test "$events" = "3000"
       - name: invarian stok setelah beban (tanpa oversell)
         run: |
           psql -h localhost -U pilot -d pilot_load -tAc "SELECT count(*) FROM stock WHERE reserved > on_hand OR reserved < 0" | tee oversell.txt

@@ -8,7 +8,7 @@ Satu tugas = satu branch = satu PR ke `main` (standar v1.17, 6.1: tanpa PR bertu
 | T2 | Mulai pembayaran `POST /v1/orders/{id}/payments` | AC-003-1, -2 / TC-003-1..5 | T1 | internal/payment | Interaktif (review `security`) | selesai |
 | T3 | Webhook: verifikasi tanda tangan & waktu, dedup event, transisi PAID/FAILED/MISMATCH/PAID_LATE/IGNORED/UNKNOWN, log bersih; rahasia webhook wajib saat startup | AC-003-3..9, -12 / TC-003-6..15, -19, -23, -26 | T2 | internal/payment | Interaktif (Opus; review `security`) | selesai |
 | T4 | Job kedaluwarsa + pembersihan idempotency + siklus hidup di `cmd/api` + kill switch | AC-003-10, -11, -13 / TC-003-16..18, -20 | T3 | internal/payment, cmd/api | Interaktif (Opus; review `security`) | selesai |
-| T5 | Load test webhook (k6 menghitung HMAC) + test kinerja job 1.000 order + contract test + runbook (rotasi rahasia, PAID_LATE/MISMATCH) | AC-003-14 / TC-003-21, -22, -24 | T4 | loadtest, internal/payment, docs/runbook | Interaktif | review |
+| T5 | Load test webhook (k6 menghitung HMAC) + test kinerja job 1.000 order + contract test + runbook (rotasi rahasia, PAID_LATE/MISMATCH) | AC-003-14 / TC-003-21, -22, -24 | T4 | loadtest, internal/payment, docs/runbook | Interaktif | selesai |
 
 Tidak ada tugas tingkat Kecil, jadi tidak ada mode latar belakang (4.5).
 
