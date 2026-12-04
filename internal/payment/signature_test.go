@@ -75,3 +75,38 @@ func TestVerifierWithoutSecretRejectsAll(t *testing.T) {
 		t.Fatalf("rahasia kosong: err = %v", err)
 	}
 }
+
+// Tabel keputusan webhook (plan 003 LLD) lengkap: status pembayaran × status event × jumlah cocok × status order.
+func TestDecideTable(t *testing.T) {
+	pend := locked{OrderStatus: "PENDING_PAYMENT", PayStatus: StatusPending, Amount: 1000, Currency: "IDR"}
+	paid := Event{Status: StatusPaid, Amount: 1000, Currency: "IDR"}
+	failed := Event{Status: StatusFailed, Amount: 1000, Currency: "IDR"}
+	with := func(st locked, f func(*locked)) locked { f(&st); return st }
+	cases := []struct {
+		name   string
+		st     locked
+		ev     Event
+		next   string
+		result string
+		mark   bool
+	}{
+		{"PAID cocok", pend, paid, StatusPaid, ResultProcessed, true},
+		{"FAILED", pend, failed, StatusFailed, ResultProcessed, false},
+		{"jumlah beda", pend, Event{Status: StatusPaid, Amount: 999, Currency: "IDR"}, StatusMismatch, ResultMismatch, false},
+		{"mata uang beda", pend, Event{Status: StatusPaid, Amount: 1000, Currency: "USD"}, StatusMismatch, ResultMismatch, false},
+		{"FAILED jumlah beda tetap FAILED", pend, Event{Status: StatusFailed, Amount: 1, Currency: "USD"}, StatusFailed, ResultProcessed, false},
+		{"PAID, order EXPIRED, payment PENDING", with(pend, func(s *locked) { s.OrderStatus = "EXPIRED" }), paid, StatusPaidLate, ResultPaidLate, false},
+		{"PAID, payment EXPIRED", with(pend, func(s *locked) { s.PayStatus = StatusExpired; s.OrderStatus = "EXPIRED" }), paid, StatusPaidLate, ResultPaidLate, false},
+		{"FAILED, payment EXPIRED", with(pend, func(s *locked) { s.PayStatus = StatusExpired }), failed, "", ResultIgnored, false},
+		{"PAID, payment PAID", with(pend, func(s *locked) { s.PayStatus = StatusPaid }), paid, "", ResultIgnored, false},
+		{"PAID, payment FAILED", with(pend, func(s *locked) { s.PayStatus = StatusFailed }), paid, "", ResultIgnored, false},
+		{"PAID, payment MISMATCH", with(pend, func(s *locked) { s.PayStatus = StatusMismatch }), paid, "", ResultIgnored, false},
+		{"PAID, payment PAID_LATE", with(pend, func(s *locked) { s.PayStatus = StatusPaidLate }), paid, "", ResultIgnored, false},
+	}
+	for _, c := range cases {
+		d := decide(c.st, c.ev)
+		if d.Next != c.next || d.Result != c.result || d.MarkOrderPaid != c.mark || d.Reason == "" {
+			t.Errorf("%s: %+v", c.name, d)
+		}
+	}
+}

@@ -36,7 +36,11 @@ jobs:
       - name: build dan jalankan layanan
         run: |
           make build
-          HTTP_ADDR=127.0.0.1:8080 LOG_LEVEL=warn ./bin/api > api.log 2>&1 &
+          # Rahasia webhook sintetis dibuat per run (tidak pernah di repo); disimpan untuk load test webhook (T5).
+          FAKEPAY_WEBHOOK_SECRET="$(openssl rand -hex 32)"
+          echo "::add-mask::$FAKEPAY_WEBHOOK_SECRET"
+          echo "FAKEPAY_WEBHOOK_SECRET=$FAKEPAY_WEBHOOK_SECRET" >> "$GITHUB_ENV"
+          FAKEPAY_WEBHOOK_SECRET="$FAKEPAY_WEBHOOK_SECRET" HTTP_ADDR=127.0.0.1:8080 LOG_LEVEL=warn ./bin/api > api.log 2>&1 &
           curl -sf --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/readyz
       - name: seed 1.000 produk sintetis
         run: psql -h localhost -U pilot -d pilot_load -q -v ON_ERROR_STOP=1 -f loadtest/seed.sql
