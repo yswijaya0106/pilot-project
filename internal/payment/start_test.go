@@ -290,7 +290,9 @@ func TestStartPaymentValidationAndKeyReuse(t *testing.T) {
 	}
 }
 
-// Order sedang dikunci lebih lama dari lock_timeout → 503 UNAVAILABLE, key tidak terpakai (aman diulang).
+// Order dipegang FOR NO KEY UPDATE oleh transaksi lain (seperti webhook/job): mulai bayar harus menunggu kunci order
+// (bukan lolos lewat INSERT yang hanya butuh KEY SHARE) dan gagal cepat lewat lock_timeout 500 ms (bukan
+// statement_timeout 1 s) → 503 UNAVAILABLE, key tidak terpakai (aman diulang). Review security T2, temuan 1 & 2b.
 func TestStartPaymentLockTimeoutIsRetryable(t *testing.T) {
 	e := newEnv(t)
 	p := e.placeOrder(t, "P-1", 1000, 1)
@@ -299,13 +301,18 @@ func TestStartPaymentLockTimeoutIsRetryable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, "SELECT 1 FROM orders WHERE id = $1 FOR UPDATE", p.OrderID); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM orders WHERE id = $1 FOR NO KEY UPDATE", p.OrderID); err != nil {
 		t.Fatal(err)
 	}
+	began := time.Now()
 	rec := e.start(p, "pay-key-0001")
+	elapsed := time.Since(began)
 	_ = tx.Rollback(ctx)
 	if rec.Code != http.StatusServiceUnavailable || errCode(t, rec) != "UNAVAILABLE" {
 		t.Fatalf("saat terkunci: %d %s", rec.Code, rec.Body.String())
+	}
+	if elapsed >= 900*time.Millisecond {
+		t.Fatalf("menunggu %v: lock_timeout 500 ms tidak berlaku (yang memutus statement_timeout)", elapsed)
 	}
 	if rec := e.start(p, "pay-key-0001"); rec.Code != 201 {
 		t.Fatalf("ulang dengan key sama: %d %s", rec.Code, rec.Body.String())
@@ -324,5 +331,55 @@ func TestNewProviderRef(t *testing.T) {
 			t.Fatalf("provider_ref %q tidak valid atau berulang", r)
 		}
 		seen[r] = true
+	}
+}
+
+// Review security T2 saran 2: id order huruf besar adalah order yang sama; key sama → replay identik, bukan 422.
+func TestStartPaymentCanonicalOrderID(t *testing.T) {
+	e := newEnv(t)
+	p := e.placeOrder(t, "P-1", 1000, 1)
+	first := e.start(p, "pay-key-0001")
+	upper := p
+	upper.OrderID = strings.ToUpper(p.OrderID)
+	second := e.start(upper, "pay-key-0001")
+	if first.Code != 201 || second.Code != 201 || !bytes.Equal(first.Body.Bytes(), second.Body.Bytes()) {
+		t.Fatalf("huruf besar: %d %s / %d %s", first.Code, first.Body.String(), second.Code, second.Body.String())
+	}
+	third := e.start(upper, "pay-key-0002")
+	if third.Code != http.StatusConflict {
+		t.Fatalf("key baru, id huruf besar: %d %s", third.Code, third.Body.String())
+	}
+	if got := checkPayment(t, first, p.OrderID, 1000); got.OrderID != strings.ToLower(got.OrderID) {
+		t.Fatalf("order_id tidak kanonik: %s", got.OrderID)
+	}
+}
+
+// Review security T2 saran 3 (analog AC-002-10): N permintaan bersamaan dengan key sama → semua 201, body identik,
+// satu pembayaran.
+func TestStartPaymentSameKeyConcurrently(t *testing.T) {
+	e := newEnv(t)
+	p := e.placeOrder(t, "P-1", 1000, 1)
+	const n = 10
+	bodies := make([]string, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := e.start(p, "pay-same-0001")
+			if r.Code != 201 {
+				t.Errorf("permintaan %d: %d %s", i, r.Code, r.Body.String())
+			}
+			bodies[i] = r.Body.String()
+		}()
+	}
+	wg.Wait()
+	for i := 1; i < n; i++ {
+		if bodies[i] != bodies[0] {
+			t.Fatalf("body berbeda:\n%s\n%s", bodies[0], bodies[i])
+		}
+	}
+	if c := e.count(t, "SELECT count(*) FROM payments WHERE order_id = $1", p.OrderID); c != 1 {
+		t.Fatalf("baris payments = %d", c)
 	}
 }

@@ -370,5 +370,7 @@ func TestMigration0004_PaymentConstraints(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO webhook_events (event_id, result) VALUES ('evt-1', 'PROCESSED')"); err == nil {
 		t.Error("event_id duplikat diterima")
 	}
+	// Review security T2 saran 1: key COMPLETED tanpa respons tersimpan tidak boleh ada (replay ambigu).
+	checkViolation(t, pool, "idempotency COMPLETED tanpa body", "INSERT INTO idempotency_keys (cart_id, key, request_hash, status) VALUES ('"+cartID+"', 'kunci-0001', sha256('x'), 'COMPLETED')")
 	checkViolation(t, pool, "result webhook tidak dikenal", "INSERT INTO webhook_events (event_id, result) VALUES ('evt-2', 'processd')")
 }
