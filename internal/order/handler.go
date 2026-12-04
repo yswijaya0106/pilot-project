@@ -16,6 +16,7 @@ import (
 // Checkouter adalah bagian Service yang dibutuhkan handler.
 type Checkouter interface {
 	Checkout(ctx context.Context, cartID, token, key string, in CheckoutInput) (Result, error)
+	Get(ctx context.Context, orderID, token string) (Detail, error)
 }
 
 // Handler melayani endpoint checkout (contracts/cart-order.yaml).
