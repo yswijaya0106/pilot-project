@@ -21,11 +21,13 @@ type Customer struct {
 	Phone string `json:"phone"`
 }
 
-// String dan LogValue: stub naif (diganti di commit implementasi).
-func (c Customer) String() string { return c.Name + " " + c.Email }
+const redacted = "[data pribadi]"
 
-// LogValue dipakai slog saat Customer dicatat.
-func (c Customer) LogValue() slog.Value { return slog.StringValue(c.Name) }
+// String memastikan Customer tidak tercetak lewat fmt (standar 1.3 L7).
+func (Customer) String() string { return redacted }
+
+// LogValue memastikan Customer tidak tercetak lewat slog (standar 1.3 L7).
+func (Customer) LogValue() slog.Value { return slog.StringValue(redacted) }
 
 // CheckoutInput adalah body checkout.
 type CheckoutInput struct {

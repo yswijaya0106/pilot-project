@@ -3,12 +3,15 @@ package order
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/yswijaya0106/pilot-project/internal/platform/apperr"
 )
 
 const testCartID = "0b9a4f3e-8a2c-4d1e-9f00-1234567890ab"
@@ -88,5 +91,27 @@ func TestValidationErrorDoesNotEchoValues(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "rahasia-tanpa-at") || strings.Contains(rec.Body.String(), "5550000000") {
 		t.Fatalf("respons memuat nilai input: %s", rec.Body.String())
+	}
+}
+
+func TestClassifyMapsEveryDomainError(t *testing.T) {
+	cases := map[error]string{
+		&OutOfStockError{Shortages: []Shortage{{ProductID: "p", Requested: 2, Available: 1}}}: "OUT_OF_STOCK",
+		ErrCartNotFound: "CART_NOT_FOUND",
+		ErrCheckedOut:   "CART_CHECKED_OUT",
+		ErrInProgress:   "REQUEST_IN_PROGRESS",
+		ErrKeyReused:    "IDEMPOTENCY_KEY_REUSED",
+		ErrEmptyCart:    "VALIDATION_ERROR",
+		ErrLockTimeout:  "UNAVAILABLE",
+	}
+	for in, want := range cases {
+		_, got := classify(in)
+		var ae *apperr.Error
+		if !errors.As(got, &ae) || string(ae.Code) != want {
+			t.Errorf("classify(%v) = %v, want %s", in, got, want)
+		}
+	}
+	if (&OutOfStockError{Shortages: make([]Shortage, 2)}).Error() == "" {
+		t.Error("OutOfStockError.Error kosong")
 	}
 }

@@ -140,15 +140,27 @@ func TestTC002_11_CheckoutSucceeds(t *testing.T) {
 	if o.Status != "PENDING_PAYMENT" || o.CartID != c.ID || o.Total.Amount != 320000 || len(o.Items) != 2 {
 		t.Fatalf("order = %+v", o)
 	}
-	if d := o.ExpiresAt.Sub(o.CreatedAt); d < 15*time.Minute-time.Second || d > 15*time.Minute+time.Second {
-		t.Fatalf("expires_at - created_at = %s, want 15 menit", d)
-	}
+	assertPaymentWindow(t, o)
 	if e.reserved(t, a) != 2 || e.reserved(t, b) != 1 {
 		t.Fatalf("reserved A=%d B=%d, want 2 dan 1", e.reserved(t, a), e.reserved(t, b))
 	}
+	assertNoPII(t, rec.Body.String())
+}
+
+// assertPaymentWindow memastikan expires_at = created_at + 15 menit (REQ-002-5).
+func assertPaymentWindow(t *testing.T, o orderJSON) {
+	t.Helper()
+	if d := o.ExpiresAt.Sub(o.CreatedAt); d < 15*time.Minute-time.Second || d > 15*time.Minute+time.Second {
+		t.Fatalf("expires_at - created_at = %s, want 15 menit", d)
+	}
+}
+
+// assertNoPII memastikan teks tidak memuat data pribadi sintetis dari body checkout (AC-002-12).
+func assertNoPII(t *testing.T, text string) {
+	t.Helper()
 	for _, pii := range []string{"Budi", "example.test", "6281200000001", "Contoh"} {
-		if strings.Contains(rec.Body.String(), pii) {
-			t.Fatalf("respons checkout memuat data pribadi %q", pii)
+		if strings.Contains(text, pii) {
+			t.Fatalf("memuat data pribadi %q", pii)
 		}
 	}
 }
@@ -337,7 +349,7 @@ func TestTC002_19_KeyReusedWithDifferentBody(t *testing.T) {
 // TC-002-21 (AC-002-10): dua checkout bersamaan dengan key sama → satu order.
 func TestTC002_21_SameKeyConcurrently(t *testing.T) {
 	e := newEnv(t)
-	a := e.product(t, "P-A", 1000, 5)
+	a := e.product(t, "P-A", 1000, 10) // 10 putaran × 1 unit
 	for round := range 10 {
 		c := e.cartWith(t, map[string]int{a: 1})
 		var wg sync.WaitGroup
