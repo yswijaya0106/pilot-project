@@ -75,23 +75,14 @@ func TestRun_ServesAndShutsDownGracefully(t *testing.T) {
 	addr, done := startServer(t, ctx, &logs)
 	client := &http.Client{Timeout: 2 * time.Second}
 
-	if code := get(t, client, "http://"+addr+"/healthz"); code != http.StatusOK {
-		t.Fatalf("GET /healthz = %d, want 200", code)
-	}
-	if code := get(t, client, "http://"+addr+"/readyz"); code != http.StatusOK {
-		t.Fatalf("GET /readyz = %d, want 200", code)
-	}
-	if code := get(t, client, "http://"+addr+"/v1/products"); code != http.StatusOK {
-		t.Fatalf("GET /v1/products = %d, want 200 (rute katalog terpasang)", code)
+	for _, path := range []string{"/healthz", "/readyz", "/v1/products"} { // /v1/products: rute katalog terpasang
+		if code := get(t, client, "http://"+addr+path); code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", path, code)
+		}
 	}
 	// Rute webhook terpasang dengan verifikasi tanda tangan (tanpa header → 401).
-	resp, err := client.Post("http://"+addr+"/v1/webhooks/fakepay", "application/json", strings.NewReader(`{}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("POST /v1/webhooks/fakepay tanpa tanda tangan = %d, want 401", resp.StatusCode)
+	if code := postEmpty(t, client, "http://"+addr+"/v1/webhooks/fakepay"); code != http.StatusUnauthorized {
+		t.Fatalf("POST /v1/webhooks/fakepay tanpa tanda tangan = %d, want 401", code)
 	}
 	client.CloseIdleConnections()
 
@@ -150,4 +141,14 @@ func TestTC003_26_RunFailsWithoutWebhookSecret(t *testing.T) {
 			t.Errorf("%s: run() error = %v", name, err)
 		}
 	}
+}
+
+func postEmpty(t *testing.T, client *http.Client, url string) int {
+	t.Helper()
+	resp, err := client.Post(url, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
 }

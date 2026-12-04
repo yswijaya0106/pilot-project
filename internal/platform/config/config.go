@@ -53,12 +53,12 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := parseMaxConns(getenv("DB_MAX_CONNS"), &cfg); err != nil {
 		return Config{}, err
 	}
-	if v := getenv("FAKEPAY_WEBHOOK_SECRET"); v != "" {
-		if len(v) < minWebhookSecret {
-			return Config{}, fmt.Errorf("FAKEPAY_WEBHOOK_SECRET minimal %d byte", minWebhookSecret)
-		}
-		cfg.WebhookSecret = v
+	// Wajib (TC-003-26): tanpa rahasia, webhook tidak bisa diverifikasi. Pesan error tidak memuat nilainya.
+	v := getenv("FAKEPAY_WEBHOOK_SECRET")
+	if len(v) < minWebhookSecret {
+		return Config{}, fmt.Errorf("FAKEPAY_WEBHOOK_SECRET wajib diisi, minimal %d byte (panjang sekarang %d)", minWebhookSecret, len(v))
 	}
+	cfg.WebhookSecret = v
 	return cfg, nil
 }
 

@@ -216,6 +216,11 @@ func TestTC003_12_DuplicateEvents(t *testing.T) {
 	if n := e.count(t, "SELECT count(*) FROM webhook_events WHERE event_id IN ('evt-dup', 'evt-dup-conc')"); n != 2 {
 		t.Fatalf("baris webhook_events = %d", n)
 	}
+	for _, id := range []string{"evt-dup", "evt-dup-conc"} { // duplikat tidak menimpa hasil event pertama
+		if r := e.eventResult(t, id); r != "PROCESSED" {
+			t.Errorf("%s result = %s", id, r)
+		}
+	}
 }
 
 // TC-003-13 (AC-003-8): order & pembayaran sudah EXPIRED (oleh job) → PAID terlambat = PAID_LATE, stok tetap.
@@ -297,20 +302,7 @@ func TestTC003_19_WebhookLogsAreClean(t *testing.T) {
 	recs := []*httptest.ResponseRecorder{
 		e.hook(valid, "", ctx), e.hook(valid, "", ctx), e.hook(valid, badSig, ctx), e.hook(unknown, "", ctx),
 	}
-	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != len(recs) {
-		t.Fatalf("baris log = %d, ingin %d:\n%s", len(lines), len(recs), buf.String())
-	}
-	want := []string{"processed", "duplicate", "invalid_signature", "unknown_reference"}
-	for i, l := range lines {
-		var m map[string]any
-		if err := json.Unmarshal([]byte(l), &m); err != nil {
-			t.Fatalf("log bukan JSON: %s", l)
-		}
-		if m["msg"] != "webhook" || m["result"] != want[i] || m["reason"] == nil || m["event_id"] == nil {
-			t.Errorf("baris %d = %s", i, l)
-		}
-	}
+	checkWebhookLog(t, buf.String(), []string{"processed", "duplicate", "invalid_signature", "unknown_reference"})
 	for _, leak := range []string{webhookSecret, badSig, string(valid), ref, "fp_BBBB"} {
 		if strings.Contains(buf.String(), leak) {
 			t.Errorf("log memuat %q", leak)
@@ -375,5 +367,47 @@ func TestWebhookLockTimeoutIsRetryable(t *testing.T) {
 	ok200(t, e.send(t, ev))
 	if r := e.eventResult(t, "evt-lock"); r != "PROCESSED" {
 		t.Fatalf("result = %s", r)
+	}
+}
+
+// checkWebhookLog: tepat satu baris "webhook" per permintaan dengan result sesuai urutan, reason, dan event_id.
+func checkWebhookLog(t *testing.T, logs string, want []string) {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(logs), "\n")
+	if len(lines) != len(want) {
+		t.Fatalf("baris log = %d, ingin %d:\n%s", len(lines), len(want), logs)
+	}
+	for i, l := range lines {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("log bukan JSON: %s", l)
+		}
+		if m["msg"] != "webhook" || m["result"] != want[i] || m["reason"] == nil || m["event_id"] == nil {
+			t.Errorf("baris %d = %s", i, l)
+		}
+	}
+}
+
+// Urutan kunci order → pembayaran (plan 003): webhook yang tidak mengubah order (FAILED) tetap harus menunggu kunci
+// order yang dipegang job kedaluwarsa. Tanpa itu, webhook mengunci pembayaran lebih dulu sementara job memegang
+// order dan menunggu pembayaran → urutan terbalik (deadlock) dan FAILED bisa menimpa keputusan job.
+func TestWebhookWaitsForOrderLockOnEveryPath(t *testing.T) {
+	e := newEnv(t)
+	p, ref := e.pending(t, "A", 1000, 1)
+	ctx := context.Background()
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM orders WHERE id = $1 FOR UPDATE", p.OrderID); err != nil { // seperti job (ADR 0003)
+		t.Fatal(err)
+	}
+	rec := e.send(t, event{"evt-failed-locked", ref, "FAILED", 1000, "IDR"})
+	_ = tx.Rollback(ctx)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("FAILED saat order dikunci: %d %s (tidak menunggu kunci order)", rec.Code, rec.Body.String())
+	}
+	if s := e.snap(t, p, ref); s.PaymentStatus != "PENDING" || s.Events != 0 {
+		t.Fatalf("keadaan berubah saat order dikunci: %+v", s)
 	}
 }

@@ -46,7 +46,7 @@ func newRouter() *http.ServeMux {
 }
 
 // newHandler memasang route dan rangkaian middleware (trace, access log, metrik, recover, timeout).
-func newHandler(log *slog.Logger, pool *pgxpool.Pool) http.Handler {
+func newHandler(log *slog.Logger, pool *pgxpool.Pool, webhookSecret string) http.Handler {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	mux := newRouter()
@@ -55,7 +55,7 @@ func newHandler(log *slog.Logger, pool *pgxpool.Pool) http.Handler {
 	carts := cart.NewRepository(pool)
 	cart.NewHandler(carts).Register(mux)
 	order.NewHandler(order.NewService(pool, carts), reg).Register(mux)
-	payment.NewHandler(payment.NewService(pool), reg).Register(mux)
+	payment.NewHandler(payment.NewService(pool), payment.NewVerifier(webhookSecret, time.Now), reg).Register(mux)
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	return httpx.Chain(mux, httpx.Options{Logger: log, Timeout: requestTimeout, Registry: reg})
 }
@@ -83,7 +83,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 		return fmt.Errorf("listen %s: %w", cfg.HTTPAddr, err)
 	}
 	srv := &http.Server{
-		Handler:           newHandler(log, pool),
+		Handler:           newHandler(log, pool, cfg.WebhookSecret),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

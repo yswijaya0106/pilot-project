@@ -15,30 +15,38 @@ import (
 	"github.com/yswijaya0106/pilot-project/internal/platform/logging"
 )
 
-// Starter adalah bagian Service yang dibutuhkan handler.
-type Starter interface {
+// Payments adalah bagian Service yang dibutuhkan handler.
+type Payments interface {
 	Start(ctx context.Context, orderID, token, key string) (StartResult, error)
+	Webhook(ctx context.Context, ev Event) (Outcome, error)
 }
 
 // Handler melayani endpoint pembayaran (contracts/payment.yaml).
 type Handler struct {
-	svc     Starter
-	results *prometheus.CounterVec
+	svc      Payments
+	verifier Verifier
+	results  *prometheus.CounterVec
+	webhooks *prometheus.CounterVec
 }
 
-// NewHandler membuat Handler dan mendaftarkan metrik payment_start_total ke reg.
-func NewHandler(svc Starter, reg prometheus.Registerer) *Handler {
+// NewHandler membuat Handler dan mendaftarkan metrik payment_start_total dan webhook_result_total ke reg.
+func NewHandler(svc Payments, verifier Verifier, reg prometheus.Registerer) *Handler {
 	c := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "payment_start_total",
 		Help: "Hasil mulai bayar: created, replayed, not_payable, in_progress, not_found, invalid, error.",
 	}, []string{"result"})
-	reg.MustRegister(c)
-	return &Handler{svc: svc, results: c}
+	wh := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "webhook_result_total",
+		Help: "Hasil webhook: processed, duplicate, invalid_signature, unknown_reference, mismatch, paid_late, ignored, invalid, error.",
+	}, []string{"result"})
+	reg.MustRegister(c, wh)
+	return &Handler{svc: svc, verifier: verifier, results: c, webhooks: wh}
 }
 
 // Register memasang route pembayaran ke mux.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/orders/{id}/payments", h.start)
+	mux.HandleFunc("POST /v1/webhooks/fakepay", h.webhook)
 }
 
 func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
