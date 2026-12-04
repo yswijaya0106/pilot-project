@@ -1,4 +1,4 @@
-# TC-001-13 (AC-001-9): load test katalog. Tidak berjalan di setiap PR (standar 7.2 tingkatan pipeline):
+# TC-001-13 (AC-001-9) dan TC-002-30 (AC-002-15): load test katalog dan checkout. Tidak berjalan di setiap PR (standar 7.2 tingkatan pipeline):
 # terjadwal tiap malam, manual, dan pada PR yang mengubah skrip load test atau modul katalog.
 name: load
 
@@ -7,7 +7,7 @@ on:
   schedule:
     - cron: "0 19 * * *" # 02:00 WIB
   pull_request:
-    paths: ["loadtest/**", ".github/workflows/load.yml", "internal/catalog/**"]
+    paths: ["loadtest/**", ".github/workflows/load.yml", "internal/catalog/**", "internal/cart/**", "internal/order/**"]
 
 permissions:
   contents: read
@@ -47,13 +47,22 @@ jobs:
           tar -xzf "k6-${K6_VERSION}-linux-amd64.tar.gz"
           echo "$PWD/k6-${K6_VERSION}-linux-amd64" >> "$GITHUB_PATH"
         env: { GH_TOKEN: "${{ github.token }}" }
-      - name: load test 200 rps × 60 s
-        run: BASE_URL=http://127.0.0.1:8080 k6 run --no-color --summary-export=k6-summary.json loadtest/catalog.js | tee k6.txt
+      - name: load test katalog 200 rps × 60 s
+        run: BASE_URL=http://127.0.0.1:8080 k6 run --no-color loadtest/catalog.js | tee k6.txt
+      - name: load test checkout 50/detik × 60 s (+ /readyz tiap detik)
+        run: BASE_URL=http://127.0.0.1:8080 k6 run --no-color loadtest/checkout.js | tee -a k6.txt
+      - name: invarian stok setelah beban (tanpa oversell)
+        run: |
+          psql -h localhost -U pilot -d pilot_load -tAc "SELECT count(*) FROM stock WHERE reserved > on_hand OR reserved < 0" | tee oversell.txt
+          test "$(cat oversell.txt)" = "0"
+          echo "order dibuat: $(psql -h localhost -U pilot -d pilot_load -tAc 'SELECT count(*) FROM orders')" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: memori dan goroutine setelah beban
         if: always()
         run: |
           curl -s http://127.0.0.1:8080/metrics | grep -E '^(process_resident_memory_bytes|go_goroutines) ' | tee -a "$GITHUB_STEP_SUMMARY"
           echo "log ERROR: $(grep -c '"level":"ERROR"' api.log || true)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "data pribadi uji di log: $(grep -cE 'Pelanggan Uji|uji@example|6281200000099|Uji Beban' api.log || true)" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(grep -cE 'Pelanggan Uji|uji@example|6281200000099|Uji Beban' api.log || true)" = "0"
       - name: ringkasan
         if: always()
         run: grep -E "✓|✗|http_req_duration|http_req_failed|dropped_iterations" k6.txt | tee -a "$GITHUB_STEP_SUMMARY"

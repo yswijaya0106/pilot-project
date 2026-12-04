@@ -48,6 +48,8 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB, diambil dari jam sistem (`d
 | 40 | 2026-12-04 | 13:41 | 13:45 | Merge PR #13 (002 T3) | PO | PR #13 di-merge tanpa komentar; tabel 4 penyimpangan dari dokumen yang disetujui dianggap disetujui lewat merge | F13 ketiga kalinya (pola: keputusan di PR tidak dijawab; keputusan di sesi selalu dijawab) | — |
 | 41 | 2026-12-04 | 13:45 | 13:48 | Fitur 002 T4: GET order, pemindai log, contract | Agen (Opus) | 4 test merah → hijau; TC-002-24 sudah hijau sebelum implementasi (juga memeriksa jalur T3); review subagent `security` kedua berjalan | Lint 0 issue, coverage 89,3%, test order 10× berulang, govulncheck bersih | tidak terukur |
 | 42 | 2026-12-04 | 13:53 | 13:51 | Review keamanan T4 (subagent `security`) + perbaikan | Subagent (Opus) + agen | 0 BLOCKER, 2 PERLU PERBAIKAN, 1 SARAN: `Cache-Control: no-store` tidak ada; TC-002-24 bisa lolos tanpa menjalankan GET sukses. Keduanya direproduksi/diperkuat dengan test lalu diperbaiki; kontrak dan threat model diperbarui | Lint 0 issue, coverage 89,3%, test order 10×, govulncheck bersih | tidak terukur |
+| 43 | 2026-12-04 | 13:53 | 13:54 | Merge PR #14 (002 T4) | PO | PR #14 di-merge tanpa komentar | Waktu tunggu ±1 menit | — |
+| 44 | 2026-12-04 | 13:54 | 13:57 | Fitur 002 T5: load test checkout + runbook | Agen (Opus) | `loadtest/checkout.js` (50 checkout/detik, alur penuh, `/readyz` tiap detik), workflow `load` (+ invarian oversell, pemindaian data pribadi), runbook checkout + 9 skenario UAT | Lokal: p95 checkout 2,26 ms, keranjang 1,71 ms, 0 gagal, 3.000 order, 0 oversell, `/readyz` 100%, RSS 25,6 MB, 0 ERROR, 0 data pribadi di log; UAT C1–C9 sesuai | tidak terukur |
 
 ## Friksi standar
 
