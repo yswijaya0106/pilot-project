@@ -1,0 +1,103 @@
+openapi: 3.1.0
+info:
+  title: pilot-order — katalog
+  version: 0.1.0
+  description: Kontrak fitur 001 (specs/001-katalog-stok/spec.md). Data sintetis.
+paths:
+  /v1/products:
+    get:
+      operationId: listProducts
+      summary: Daftar produk aktif (REQ-001-1, REQ-001-3, REQ-001-4)
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: cursor
+          in: query
+          description: Nilai `next_cursor` dari halaman sebelumnya; buram (opaque) bagi klien.
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Satu halaman produk
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items: { $ref: "#/components/schemas/Product" }
+                  next_cursor:
+                    type: [string, "null"]
+        "400": { $ref: "#/components/responses/ValidationError" }
+  /v1/products/{id}:
+    get:
+      operationId: getProduct
+      summary: Detail produk aktif (REQ-001-2)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Produk
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "404":
+          description: Produk tidak ada atau nonaktif (`PRODUCT_NOT_FOUND`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /healthz:
+    get:
+      operationId: liveness
+      summary: Liveness (REQ-001-6)
+      responses:
+        "200": { description: Proses hidup }
+  /readyz:
+    get:
+      operationId: readiness
+      summary: Readiness; memeriksa koneksi database (REQ-001-6)
+      responses:
+        "200": { description: Siap melayani }
+        "503": { description: Database tidak bisa dihubungi }
+components:
+  schemas:
+    Product:
+      type: object
+      required: [id, sku, name, description, price, available_stock]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        sku: { type: string, maxLength: 64 }
+        name: { type: string, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        price:
+          type: object
+          required: [amount, currency]
+          additionalProperties: false
+          properties:
+            amount: { type: integer, minimum: 0, description: Rupiah, bilangan bulat }
+            currency: { type: string, enum: [IDR] }
+        available_stock: { type: integer, minimum: 0 }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, enum: [VALIDATION_ERROR, PRODUCT_NOT_FOUND, INTERNAL] }
+            message: { type: string }
+  responses:
+    ValidationError:
+      description: Input tidak valid (`VALIDATION_ERROR`)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
