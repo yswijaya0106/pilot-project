@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+
+	"github.com/yswijaya0106/pilot-project/internal/idempotency"
 )
 
 // PaymentWindow adalah batas waktu pembayaran (spec 002, dikonfirmasi G1).
@@ -80,8 +82,12 @@ var (
 	ErrCartNotFound  = errors.New("keranjang tidak ditemukan")
 	ErrCheckedOut    = errors.New("keranjang sudah checkout")
 	ErrEmptyCart     = errors.New("keranjang kosong")
-	ErrKeyReused     = errors.New("idempotency key dipakai untuk isi berbeda")
-	ErrInProgress    = errors.New("permintaan dengan idempotency key ini sedang diproses")
 	ErrOrderNotFound = errors.New("order tidak ditemukan")
 	ErrLockTimeout   = errors.New("menunggu kunci stok melebihi batas waktu")
+)
+
+// Error idempotency (paket bersama internal/idempotency), diekspor ulang agar pemakai paket order tidak berubah.
+var (
+	ErrKeyReused  = idempotency.ErrKeyReused
+	ErrInProgress = idempotency.ErrInProgress
 )
