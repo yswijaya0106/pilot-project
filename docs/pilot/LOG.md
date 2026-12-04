@@ -1,6 +1,6 @@
 # Log pengukuran pilot
 
-Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB. Token/biaya hanya dari sumber terukur.
+Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB, diambil dari jam sistem (`date`), bukan perkiraan. Token/biaya hanya dari sumber terukur. Koreksi 09:43: jam langkah 10–11 semula ditulis tanpa `date` dan lebih maju dari jam nyata.
 
 ## Langkah
 
@@ -15,8 +15,8 @@ Protokol: `docs/pilot/PROTOKOL.md`. Waktu dalam WIB. Token/biaya hanya dari sumb
 | 7 | 2026-12-04 | 09:37 | 09:37 | Fase 3: plan 001 + kontrak (template 12.4) | Agen (Opus) | plan.md (86 baris), contracts/catalog.yaml (OpenAPI 3.1, 4 path) | Draf; menunggu G1 lalu review tech lead | tidak terukur |
 | 8 | 2026-12-04 | 09:37 | 09:40 | G1 spec 001 + merge PR #1 | PO | Spec disetujui dengan 3 default; PR #1 di-merge | Waktu tunggu gerbang ±3 menit | — |
 | 9 | 2026-12-04 | 09:40 | 09:41 | Pemulihan: PR #2 ter-merge ke base `feat/000-fondasi`, bukan `main` | Agen (Opus) | Branch 001 disinkronkan (merge `origin/main`); PR baru langsung ke `main` | Dokumen 001 belum di `main` sampai PR baru di-merge | tidak terukur |
-| 10 | 2026-12-04 | 09:41 | 09:44 | Fase 4: test-cases + tasks (7.4, 12.16, 12.5) | Agen (Opus) | test-cases.md: 19 TC (9 Auto-Unit, 9 Auto-API, 1 campuran); tasks.md: 5 tugas, 1 PR per tugas | Menunggu G2 dan review plan | tidak terukur |
-| 11 | 2026-12-04 | 09:44 | 09:46 | Review plan + G2 | PO / tech lead | Plan dan 4 dependency disetujui; 19 TC + 5 tugas disetujui; alur 1 PR per tugas | Waktu tunggu gerbang ±2 menit; dua gerbang dalam satu putaran | — |
+| 10 | 2026-12-04 | 09:41 | 09:42 | Fase 4: test-cases + tasks (7.4, 12.16, 12.5) | Agen (Opus) | test-cases.md: 19 TC (9 Auto-Unit, 9 Auto-API, 1 campuran); tasks.md: 5 tugas, 1 PR per tugas | Menunggu G2 dan review plan | tidak terukur |
+| 11 | 2026-12-04 | 09:42 | 09:43 | Review plan + G2 | PO / tech lead | Plan dan 4 dependency disetujui; 19 TC + 5 tugas disetujui; alur 1 PR per tugas | Waktu tunggu gerbang ±1 menit; dua gerbang dalam satu putaran | — |
 
 ## Friksi standar
 
