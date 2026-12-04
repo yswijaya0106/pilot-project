@@ -7,6 +7,7 @@ import (
 
 	"github.com/yswijaya0106/pilot-project/internal/platform/apperr"
 	"github.com/yswijaya0106/pilot-project/internal/platform/httpx"
+	"github.com/yswijaya0106/pilot-project/internal/platform/ids"
 )
 
 const (
@@ -99,7 +100,7 @@ func parseListParams(r *http.Request) (int, *Cursor, error) {
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if !ValidID(id) {
+	if !ids.Valid(id) {
 		httpx.WriteError(w, r, apperr.New(apperr.Validation, "id produk harus UUID"))
 		return
 	}
