@@ -1,0 +1,59 @@
+# TC-001-13 (AC-001-9): load test katalog. Tidak berjalan di setiap PR (standar 7.2 tingkatan pipeline):
+# terjadwal tiap malam, manual, dan pada PR yang mengubah skrip load test atau modul katalog.
+name: load
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 19 * * *" # 02:00 WIB
+  pull_request:
+    paths: ["loadtest/**", ".github/workflows/load.yml", "internal/catalog/**"]
+
+permissions:
+  contents: read
+
+env:
+  K6_VERSION: v2.4.0
+
+jobs:
+  k6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: pilot, POSTGRES_PASSWORD: pilot, POSTGRES_DB: pilot_load }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U pilot" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://pilot:pilot@localhost:5432/pilot_load?sslmode=disable
+      PGPASSWORD: pilot
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: build dan jalankan layanan
+        run: |
+          make build
+          HTTP_ADDR=127.0.0.1:8080 LOG_LEVEL=warn ./bin/api > api.log 2>&1 &
+          curl -sf --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/readyz
+      - name: seed 1.000 produk sintetis
+        run: psql -h localhost -U pilot -d pilot_load -q -v ON_ERROR_STOP=1 -f loadtest/seed.sql
+      - name: pasang k6 (checksum diverifikasi)
+        run: |
+          gh release download "$K6_VERSION" -R grafana/k6 -p "k6-${K6_VERSION}-linux-amd64.tar.gz" -p "k6-${K6_VERSION}-checksums.txt"
+          grep "linux-amd64.tar.gz" "k6-${K6_VERSION}-checksums.txt" | sha256sum -c -
+          tar -xzf "k6-${K6_VERSION}-linux-amd64.tar.gz"
+          echo "$PWD/k6-${K6_VERSION}-linux-amd64" >> "$GITHUB_PATH"
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: load test 200 rps × 60 s
+        run: BASE_URL=http://127.0.0.1:8080 k6 run --no-color --summary-export=k6-summary.json loadtest/catalog.js | tee k6.txt
+      - name: memori dan goroutine setelah beban
+        if: always()
+        run: |
+          curl -s http://127.0.0.1:8080/metrics | grep -E '^(process_resident_memory_bytes|go_goroutines) ' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "log ERROR: $(grep -c '"level":"ERROR"' api.log || true)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: ringkasan
+        if: always()
+        run: grep -E "✓|✗|http_req_duration|http_req_failed|dropped_iterations" k6.txt | tee -a "$GITHUB_STEP_SUMMARY"
