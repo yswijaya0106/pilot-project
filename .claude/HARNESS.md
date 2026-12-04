@@ -30,7 +30,7 @@ Versi harness: 1.1 · Pemilik: PO/tech lead (profil Minimal) · Ditinjau: 2026-1
 ## Indikator terakhir (metrik bagian 9)
 | Indikator | Target | Nilai | Periode |
 |---|---|---|---|
-| Temuan review agen CI salah | < 30% | 3 review di PR #27, total 12 PERLU PERBAIKAN: 1 salah (`checks: read` dianggap perlu), 1 usang (deskripsi diedit setelah input dikumpulkan), 2 keputusan PO (eval 9.1, batas belanja), 8 valid dan diperbaiki. Salah ≈ 8% (1/12), atau 17% bila yang usang dihitung | PR #27 |
+| Temuan review agen CI salah | < 30% | Run 3–5 di PR #27, total 12 PERLU PERBAIKAN: 1 salah (`checks: read` dianggap perlu), 1 usang (deskripsi diedit setelah input dikumpulkan), 2 keputusan PO (eval 9.1, batas belanja), 8 valid dan diperbaiki. Salah ≈ 8% (1/12), atau 17% bila yang usang dihitung. Run 7: 1 BLOCKER palsu, karena model membaca `‹‹‹` hasil netralisasi di diff sebagai kode asli (prompt kini menjelaskannya) | PR #27 |
 | Temuan subagent salah (proxy) | < 30% | 0/14 (fitur 002–003) | pilot |
 | Biaya per tugas yang diterima | turun/stabil | Tidak terukur (token CI dicatat per run di ringkasan job; sesi lokal tidak) | — |
 | Rework PR agen | < 30% | Belum dihitung | — |
@@ -38,5 +38,5 @@ Versi harness: 1.1 · Pemilik: PO/tech lead (profil Minimal) · Ditinjau: 2026-1
 ## Changelog
 | Versi | Tanggal | Perubahan | Eval (9.1) |
 |---|---|---|---|
-| 1.1 | 2026-12-04 | Agen review CI diaktifkan dengan DeepSeek. Isinya: provider bawaan `deepseek`, routing area berisiko, `reasoning_effort` low, batas keras konteks, filter komentar bot, dan sensor `sk-…` (PR #27) | Smoke: 23 test unit + uji mutasi; 3 review nyata di PR #27. **Eval penuh 9.1 belum dijalankan; risiko diterima PO (2026-12-04, di sesi)**. Akurasi diukur dari review PR berikutnya (target salah < 30%) |
+| 1.1 | 2026-12-04 | Agen review CI diaktifkan dengan DeepSeek. Isinya: provider bawaan `deepseek`, routing area berisiko, `reasoning_effort` low, batas keras konteks, filter komentar bot, dan sensor `sk-…` (PR #27) | Smoke: 27 test unit + uji mutasi; 7 review nyata di PR #27. **Eval penuh 9.1 belum dijalankan; risiko diterima PO (2026-12-04, di sesi)**. Akurasi diukur dari review PR berikutnya (target salah < 30%) |
 | 1.0 | 2026-12-04 | Versi awal (didokumentasikan retroaktif): CLAUDE.md, subagent, command, skill logging, hook, agen CI Claude nonaktif | Tidak ada (pilot fitur 001–003 sebagai eval praktis) |
