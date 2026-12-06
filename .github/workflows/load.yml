@@ -62,12 +62,15 @@ jobs:
         run: psql -h localhost -U pilot -d pilot_load -q -v ON_ERROR_STOP=1 -f loadtest/seed-payments.sql
       - name: load test webhook 50/detik × 60 s (HMAC dihitung di k6, + /readyz tiap detik)
         run: BASE_URL=http://127.0.0.1:8080 k6 run --no-color loadtest/webhook.js | tee -a k6.txt
-      - name: invarian pembayaran setelah beban (3.000 PAID tepat sekali)
+      - name: invarian pembayaran setelah beban (setiap event PAID tepat sekali)
         run: |
           paid=$(psql -h localhost -U pilot -d pilot_load -tAc "SELECT count(*) FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.provider_ref LIKE 'fp_lt%' AND p.status = 'PAID' AND o.status = 'PAID'")
           events=$(psql -h localhost -U pilot -d pilot_load -tAc "SELECT count(*) FROM webhook_events WHERE event_id LIKE 'lt-evt-%' AND result = 'PROCESSED'")
-          echo "pembayaran PAID: $paid, webhook PROCESSED: $events" | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$paid" = "3000" && test "$events" = "3000"
+          other=$(psql -h localhost -U pilot -d pilot_load -tAc "SELECT count(*) FROM webhook_events WHERE event_id LIKE 'lt-evt-%' AND result <> 'PROCESSED'")
+          echo "pembayaran PAID: $paid, webhook PROCESSED: $events, hasil lain: $other" | tee -a "$GITHUB_STEP_SUMMARY"
+          # k6 constant-arrival-rate tidak selalu memulai tepat 50 × 60 iterasi sebelum durasi habis (PR #31: 2.994).
+          # Yang diuji: setiap event terproses tepat sekali menjadi PAID, tanpa hasil lain, dan hampir semua terkirim.
+          test "$paid" = "$events" && test "$other" = "0" && test "$events" -ge 2950
       - name: invarian stok setelah beban (tanpa oversell)
         run: |
           psql -h localhost -U pilot -d pilot_load -tAc "SELECT count(*) FROM stock WHERE reserved > on_hand OR reserved < 0" | tee oversell.txt
