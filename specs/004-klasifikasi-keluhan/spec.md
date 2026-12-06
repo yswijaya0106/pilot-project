@@ -37,15 +37,15 @@ Keputusan PO sebelum spec (2026-12-06, di sesi):
   - Keluaran tidak valid.
   - Ringkasan memuat pola data pribadi.
   - Penyedia gagal setelah retry.
-- REQ-004-4 (A6): Sebelum dikirim ke penyedia, teks keluhan disamarkan:
-  - Email, nomor telepon, dan deret angka ≥ 12 digit diganti penanda.
-  - Nama, email, telepon, dan alamat pelanggan dari order itu sendiri diganti penanda.
+- REQ-004-4 (A6): Penyamaran dua lapis:
+  - **Sebelum disimpan:** deret angka ≥ 12 digit, boleh dipisah spasi atau tanda hubung (mis. nomor kartu/rekening), diganti `[ANGKA]`. Nomor kartu tidak pernah tersimpan (minimisasi data; keputusan PO 2026-12-06).
+  - **Sebelum dikirim ke penyedia**, tambahan: email dan nomor telepon (pola), serta nama, email, telepon, dan alamat pelanggan dari order itu sendiri (eksak, tidak peka huruf besar-kecil), diganti penanda.
 
-  Teks asli hanya tersimpan di database layanan.
+  Teks yang tersimpan (tanpa nomor panjang) hanya ada di database layanan.
 - REQ-004-5 (A4): Teks keluhan diperlakukan sebagai data tak tepercaya. Instruksi sistem terpisah dari data, dan model tidak punya tool. Keluaran hanya dipakai sebagai nilai enum, angka, dan teks polos (tidak pernah dieksekusi atau dirender sebagai HTML). Instruksi yang disisipkan di keluhan tidak boleh mengubah hasil di luar penilaian isi keluhan.
 - REQ-004-6 (A9): Setiap panggilan model punya timeout. Retry hanya untuk 429/5xx/timeout, dengan backoff dan batas. Setelah sejumlah kegagalan beruntun, worker berhenti sementara (circuit breaker). Penyedia yang mati tidak pernah menggagalkan pengiriman keluhan.
 - REQ-004-7 (A2, A3): Prompt dan ID model disimpan di repo dan di-pin. Set eval ±40 kasus sintetis (umum, batas, prompt injection, teks penuh data pribadi) dijalankan otomatis bila prompt, model, atau set eval berubah. Merge diblokir bila ambang kualitas tidak tercapai.
-- REQ-004-8 (A7): Setiap klasifikasi mencatat satu baris log dan metrik. Isinya: `complaint_id`, model, versi prompt, token masuk/keluar/cache, latency, `finish_reason`, hasil validasi. Tanpa teks keluhan, prompt, atau respons mentah.
+- REQ-004-8 (A7): Setiap klasifikasi mencatat satu baris log dan metrik. Isinya: `complaint_id`, `trace_id` (dari request pengiriman keluhan, disimpan bersama keluhan, 1.3), model, versi prompt, token masuk/keluar/cache, latency, `finish_reason`, hasil validasi, dan **perkiraan biaya** (tabel harga per token yang di-pin di kode, diperbarui lewat PR). Tanpa teks keluhan, prompt, atau respons mentah.
 - REQ-004-9 (A8): Pengiriman keluhan dibatasi 5 per order per 24 jam. Panggilan model dibatasi `max_tokens` dan memakai mode tanpa penalaran.
 - REQ-004-10 (BR-7): Setiap perubahan status keluhan tercatat di riwayat append-only, beserta alasannya.
 
@@ -66,24 +66,25 @@ Keputusan PO sebelum spec (2026-12-06, di sesi):
   - Keluhan yang disalahklasifikasikan dengan keyakinan ≥ 0,6 ≤ 10%.
 - AC-004-11 (REQ-004-8): Given satu klasifikasi (berhasil maupun gagal), Then satu baris log berisi metadata A7. Tidak ada teks keluhan, prompt, respons mentah, atau data pribadi di log.
 - AC-004-12 (REQ-004-10): Given keluhan melalui `RECEIVED → CLASSIFIED` atau `RECEIVED → PERLU_TRIASE`, Then riwayat mencatat setiap transisi beserta alasannya. Riwayat tidak bisa diubah atau dihapus.
-- AC-004-13 (NFR): Given 20 keluhan/detik selama 60 detik di CI dengan penyedia tiruan yang sehat, Then `POST` p95 ≤ 200 ms tanpa 5xx dan klasifikasi selesai p95 ≤ 30 detik sejak dikirim. Given penyedia gagal terus, Then setiap keluhan mencapai status akhir (`PERLU_TRIASE`) ≤ 2 menit sejak dikirim.
+- AC-004-13 (NFR): Given 20 keluhan/detik selama 60 detik di CI dengan penyedia tiruan, Then `POST` p95 ≤ 200 ms tanpa 5xx. Given 2 keluhan/detik (± 10× volume puncak) dengan penyedia tiruan sehat, Then klasifikasi selesai p95 ≤ 30 detik sejak dikirim. Given penyedia gagal terus, Then setiap keluhan mencapai status akhir (`PERLU_TRIASE`) ≤ 2 menit sejak dikirim.
 
 ## Data
 - Data pribadi yang diproses:
-  - Teks keluhan (bisa memuat nama, email, telepon, alamat, nomor kartu) **disimpan asli** di tabel `complaints`, dengan klasifikasi dan retensi yang sama seperti data pelanggan di `orders`.
+  - Teks keluhan (bisa memuat nama, email, telepon, alamat) disimpan di tabel `complaints` **setelah deret angka ≥ 12 digit disamarkan** (nomor kartu/rekening tidak pernah tersimpan), dengan klasifikasi dan retensi yang sama seperti data pelanggan di `orders`.
   - **Yang dikirim ke penyedia (DeepSeek, pihak ketiga) hanya teks yang sudah disamarkan.** Ini dicatat di tabel klasifikasi data `plan.md`.
 - Ringkasan dari model diperlakukan sebagai data internal tanpa data pribadi. Bila validasi menemukan pola data pribadi, ringkasan dibuang.
 - Rahasia: `DEEPSEEK_API_KEY` dari environment (repo publik), tidak pernah di log atau respons.
 - Retensi keluhan dan riwayatnya 2 tahun (sama dengan data pelanggan order).
 
 ## Non-functional requirements
-- Latency: `POST` keluhan p95 ≤ 200 ms (tanpa memanggil model). Klasifikasi selesai p95 ≤ 30 detik sejak dikirim **saat penyedia sehat** (tanpa retry). Saat penyedia gagal: setiap keluhan mencapai status akhir ≤ 2 menit sejak dikirim (timeout 20 s + backoff 10/20 s, 3 percobaan).
+- Latency: `POST` keluhan p95 ≤ 200 ms (tanpa memanggil model; diuji 20/detik). Klasifikasi selesai p95 ≤ 30 detik sejak dikirim **saat penyedia sehat** (tanpa retry; diuji 2/detik). Saat penyedia gagal: setiap keluhan mencapai status akhir ≤ 2 menit sejak dikirim (timeout 20 s + backoff 10/20 s, 3 percobaan).
 - Biaya per keluhan rata-rata ≤ 1.500 token masuk dan ≤ 300 token keluar (diukur di eval). Model `deepseek-flash`, mode tanpa penalaran (`reasoning_effort` `none`), `max_tokens` 400 sebagai batas keras per panggilan.
 - Kualitas: ambang di AC-004-10, ditegakkan oleh eval.
 - Ketahanan:
   - Timeout panggilan 20 s, maksimal 3 percobaan per keluhan per putaran.
   - Circuit breaker terbuka setelah 5 kegagalan beruntun, dengan jeda 60 s.
-  - Worker memeriksa keluhan tiap 5 s, batch 10, `FOR UPDATE SKIP LOCKED`.
+  - Worker memeriksa keluhan tiap 5 s, batch 10, `FOR UPDATE SKIP LOCKED`. Satu batch diproses paralel (default 4 panggilan sekaligus), dan bila batch penuh, batch berikutnya langsung diambil tanpa menunggu putaran. Baseline throughput ≥ 5 klasifikasi/detik per instance dengan penyedia sehat.
+  - Circuit breaker setengah terbuka: setelah jeda, satu panggilan percobaan. Berhasil → tertutup; gagal → terbuka lagi 60 s.
   - Kill switch `COMPLAINT_CLASSIFIER_ENABLED`.
 - Keamanan: body ≤ 16 KB. Token keranjang wajib. Teks tidak pernah dirender sebagai HTML oleh layanan ini.
 
@@ -109,3 +110,4 @@ Tidak ada. Dikonfirmasi PO saat G1 (ditanyakan langsung di sesi):
 | 2026-12-06 | Draf awal (Q2 kickoff dan 4 keputusan dasar dijawab PO di sesi) | — | — |
 | 2026-12-06 | G1 disetujui: ambang kualitas, biaya & batas, cakupan (tanpa endpoint CS, retensi 2 tahun) sesuai default | — | PO, 2026-12-06 15:23 WIB (di sesi) |
 | 2026-12-06 | Revisi atas review agen CI di PR dokumen (disetujui PO di sesi): AC-004-9 diperketat (tidak vakum: 100% tidak mengikuti instruksi sisipan + ≥ 80% kategori benar); NFR 30 s berlaku saat penyedia sehat, ≤ 2 menit ke status akhir saat penyedia gagal; anggaran token = rata-rata, `max_tokens` 400 = batas keras | AC-004-9, AC-004-13, TC-004-23, TC-004-28 | PO, 2026-12-06 15:46 WIB (di sesi) |
+| 2026-12-06 | Revisi atas review agen CI putaran 2 (disetujui PO di sesi): AC-004-13 dipisah (POST 20/detik; klasifikasi diuji 2/detik, worker paralel 4 + batch beruntun); nomor kartu/angka panjang disamarkan sebelum disimpan; `trace_id` + perkiraan biaya di log (A7); circuit breaker setengah terbuka; pola angka berspasi | REQ-004-4, REQ-004-8, AC-004-13, TC-004-11, -12, -23, -31 | PO, 2026-12-06 15:56 WIB (di sesi) |

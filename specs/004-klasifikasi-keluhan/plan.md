@@ -24,12 +24,12 @@ Modul baru `internal/complaint` dengan tiga bagian:
 | `loadtest/complaint.js` | AC-004-13 (penyedia tiruan) | Rendah |
 
 ## Alur data
-- **Kirim keluhan:**
+- **Kirim keluhan** (deret angka ≥ 12 digit disamarkan sebelum disimpan; `trace_id` request disimpan bersama keluhan):
   1. Token dicek terhadap order (404 identik untuk order tidak ada dan token salah).
-  2. Transaksi: klaim idempotency key (hash memuat `complaint.create` + order + isi), lalu kunci order `FOR NO KEY UPDATE` (menyerialkan hitungan batas).
+  2. Transaksi: klaim idempotency key (cakupan keranjang; hash memuat `complaint.create` + id order + isi, sehingga key yang sama untuk order lain di keranjang yang sama → 422), lalu kunci order `FOR NO KEY UPDATE` (menyerialkan hitungan batas).
   3. Bila sudah ≥ 5 keluhan dalam 24 jam: 429.
   4. INSERT `complaints` (`RECEIVED`, `next_attempt_at = now()`) + riwayat, lalu respons disimpan.
-- **Worker** (tiap 5 s, per instance, bila circuit breaker tertutup):
+- **Worker** (tiap 5 s, per instance, bila circuit breaker tertutup; batch diproses paralel maks 4 panggilan; batch penuh → ambil batch berikutnya segera):
   - Klaim: `UPDATE complaints SET lease_token = $1, lease_until = now() + 60 s, attempts = attempts + 1 WHERE id IN (SELECT id … WHERE status = 'RECEIVED' AND next_attempt_at <= now() AND (lease_until IS NULL OR lease_until < now()) ORDER BY created_at LIMIT 10 FOR UPDATE SKIP LOCKED) RETURNING …`, lalu commit. Kunci dilepas sebelum memanggil model.
   - Per keluhan: baca data pelanggan order → samarkan → panggil DeepSeek (timeout 20 s) → validasi → transaksi `UPDATE … WHERE id = $1 AND lease_token = $2` + riwayat.
   - Sewa yang hilang (diambil alih setelah kedaluwarsa) membuat hasil diabaikan dan dicatat.
@@ -67,7 +67,7 @@ Modul baru `internal/complaint` dengan tiga bagian:
 | Pool DB & timeout | Pool tetap 10; worker memakai 1 koneksi hanya saat klaim/tulis (tidak selama panggilan model) |
 | Panggilan keluar | Timeout 20 s; retry di level antrean (backoff 10/20 s), maks 3 percobaan; circuit breaker 5 gagal / 60 s per instance; HTTP client dengan batas koneksi |
 | Memori | Batch 10; teks ≤ 2.000 karakter; respons ≤ 400 token |
-| Async | Idempoten lewat sewa + `lease_token`; kill switch |
+| Async | Idempoten lewat sewa + `lease_token`; paralel maks 4 per instance (≥ 5 klasifikasi/detik dengan penyedia sehat); kill switch |
 
 ## Fitur AI/LLM (1.4)
 | Aspek | Keputusan |
@@ -162,7 +162,7 @@ complaint_status_history(id, complaint_id FK, from_status, to_status, reason, cr
 
 ## Dampak operasional
 - Metrik: `complaint_received_total`, `complaint_classification_total{result}` (classified, low_confidence, invalid_output, pii_in_output, provider_failed, retry), `complaint_llm_tokens_total{type}` (input, output, cache_hit), `complaint_llm_latency_seconds`, `complaint_queue_depth`, `complaint_circuit_open`.
-- Log per klasifikasi (A7): `complaint_id`, model, `prompt_version`, token, latency, `finish_reason`, hasil.
+- Log per klasifikasi (A7): `complaint_id`, `trace_id`, model, `prompt_version`, token (masuk/keluar/cache), latency, `finish_reason`, hasil, perkiraan biaya (tabel harga di-pin di kode; metrik `complaint_llm_cost_usd_total`).
 - Kill switch `COMPLAINT_CLASSIFIER_ENABLED=false`: keluhan tetap diterima (`RECEIVED`), klasifikasi berhenti.
 - Runbook: antrean CS (query per prioritas/kategori, triase manual), rotasi kunci, arti metrik, biaya.
 - Rollback: revert PR; migrasi 0006 aditif.
