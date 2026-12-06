@@ -20,9 +20,13 @@ CREATE TABLE complaints (
     trace_id        text,
     created_at      timestamptz NOT NULL DEFAULT now(),
     updated_at      timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT complaints_classified_complete CHECK (status <> 'CLASSIFIED' OR
-        (category IS NOT NULL AND priority IS NOT NULL AND confidence IS NOT NULL AND summary IS NOT NULL)),
-    CONSTRAINT complaints_triage_has_reason CHECK (status <> 'PERLU_TRIASE' OR triage_reason IS NOT NULL)
+    -- Hasil klasifikasi ada jika dan hanya jika CLASSIFIED; alasan triase jika dan hanya jika PERLU_TRIASE (AC-004-5:
+    -- tidak ada kategori/ringkasan tersimpan untuk keluhan triase). Sewa selalu berpasangan (review security T1, P4).
+    CONSTRAINT complaints_result_iff_classified CHECK (
+        (status = 'CLASSIFIED') = (category IS NOT NULL) AND (status = 'CLASSIFIED') = (priority IS NOT NULL) AND
+        (status = 'CLASSIFIED') = (confidence IS NOT NULL) AND (status = 'CLASSIFIED') = (summary IS NOT NULL)),
+    CONSTRAINT complaints_reason_iff_triage CHECK ((status = 'PERLU_TRIASE') = (triage_reason IS NOT NULL)),
+    CONSTRAINT complaints_lease_pair CHECK ((lease_token IS NULL) = (lease_until IS NULL))
 );
 -- Worker: keluhan yang menunggu klasifikasi (ADR 0004).
 CREATE INDEX complaints_pending_idx ON complaints (next_attempt_at) WHERE status = 'RECEIVED';

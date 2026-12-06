@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -79,7 +81,9 @@ func (o outputJSON) result() (Result, error) {
 	if o.Category == nil || o.Priority == nil || o.Confidence == nil || o.Summary == nil {
 		return Result{}, ErrInvalidOutput
 	}
-	r := Result{Category: *o.Category, Priority: *o.Priority, Confidence: *o.Confidence, Summary: strings.TrimSpace(*o.Summary)}
+	// Dibulatkan ke 2 desimal (sama dengan numeric(3,2)) sebelum ambang, agar nilai tersimpan = nilai yang diputuskan.
+	conf := math.Round(*o.Confidence*100) / 100
+	r := Result{Category: *o.Category, Priority: *o.Priority, Confidence: conf, Summary: strings.TrimSpace(*o.Summary)}
 	if !r.valid() {
 		return Result{}, ErrInvalidOutput
 	}
@@ -89,7 +93,18 @@ func (o outputJSON) result() (Result, error) {
 func (r Result) valid() bool {
 	n := utf8.RuneCountInString(r.Summary)
 	return categories[r.Category] && priorities[r.Priority] && r.Confidence >= 0 && r.Confidence <= 1 &&
-		n >= 1 && n <= maxSummaryRunes
+		n >= 1 && n <= maxSummaryRunes && printableText(r.Summary)
+}
+
+// printableText: tanpa karakter kontrol (termasuk NUL yang ditolak PostgreSQL), karakter format tak terlihat
+// (zero-width, bidi override), atau U+FFFD dari UTF-8 rusak (review security T1, P3).
+func printableText(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == utf8.RuneError {
+			return false
+		}
+	}
+	return true
 }
 
 // Decide menentukan status dari keluaran yang valid: ringkasan berisi data pribadi → triase (ringkasan dibuang);

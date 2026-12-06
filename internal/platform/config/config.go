@@ -4,6 +4,8 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -93,20 +95,42 @@ func parseClassifier(getenv func(string) string, cfg *Config) error {
 	default:
 		return fmt.Errorf("COMPLAINT_CLASSIFIER_ENABLED harus true atau false")
 	}
-	cfg.DeepSeekAPIKey = getenv("DEEPSEEK_API_KEY")
+	cfg.DeepSeekAPIKey = strings.TrimSpace(getenv("DEEPSEEK_API_KEY")) // newline dari file secret merusak header
 	if cfg.ComplaintClassifierEnabled && len(cfg.DeepSeekAPIKey) < minDeepSeekKey {
 		return fmt.Errorf("DEEPSEEK_API_KEY wajib diisi bila COMPLAINT_CLASSIFIER_ENABLED aktif (panjang sekarang %d)", len(cfg.DeepSeekAPIKey))
 	}
 	if u := getenv("DEEPSEEK_API_URL"); u != "" {
-		if cfg.Env != "dev" && cfg.Env != "test" {
-			return fmt.Errorf("DEEPSEEK_API_URL hanya boleh diisi di APP_ENV dev/test (sekarang %s)", cfg.Env)
-		}
-		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-			return fmt.Errorf("DEEPSEEK_API_URL harus URL http(s)")
+		if err := validOverrideURL(u, cfg.Env); err != nil {
+			return err
 		}
 		cfg.DeepSeekAPIURL = u
 	}
 	return nil
+}
+
+// validOverrideURL: penyedia tiruan hanya di APP_ENV dev/test DAN host loopback, tanpa userinfo, skema http(s).
+// Tidak bergantung pada default APP_ENV=dev: produksi yang lupa mengisi APP_ENV tetap tidak bisa mengirim kunci ke
+// host lain (review security T1, P5).
+func validOverrideURL(raw, env string) error {
+	if env != "dev" && env != "test" {
+		return fmt.Errorf("DEEPSEEK_API_URL hanya boleh diisi di APP_ENV dev/test (sekarang %s)", env)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Host == "" {
+		return fmt.Errorf("DEEPSEEK_API_URL harus URL http(s) tanpa userinfo")
+	}
+	if !loopback(u.Hostname()) {
+		return fmt.Errorf("DEEPSEEK_API_URL hanya boleh menunjuk host loopback (penyedia tiruan)")
+	}
+	return nil
+}
+
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func orDefault(v, def string) string {

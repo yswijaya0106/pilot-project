@@ -37,11 +37,11 @@ Keputusan PO sebelum spec (2026-12-06, di sesi):
   - Keluaran tidak valid.
   - Ringkasan memuat pola data pribadi.
   - Penyedia gagal setelah retry.
-- REQ-004-4 (A6): Penyamaran dua lapis:
-  - **Sebelum disimpan:** deret angka ≥ 12 digit, boleh dipisah spasi atau tanda hubung (mis. nomor kartu/rekening), diganti `[ANGKA]`. Nomor kartu tidak pernah tersimpan (minimisasi data; keputusan PO 2026-12-06).
-  - **Sebelum dikirim ke penyedia**, tambahan: email dan nomor telepon (pola), serta nama, email, telepon, dan alamat pelanggan dari order itu sendiri (eksak, tidak peka huruf besar-kecil), diganti penanda.
+- REQ-004-4 (A6): Penyamaran dua lapis. Teks dinormalisasi lebih dulu: karakter tak terlihat dibuang, karakter fullwidth/digit Unicode dipetakan ke ASCII. Pemisah antar-digit yang dikenali: spasi, titik, strip, garis miring, garis bawah, dan kurung.
+  - **Sebelum disimpan:** nomor kartu (13–19 digit yang lolos cek Luhn) dan NIK (16 digit) diganti `[ANGKA]`, kecuali deret yang menempel huruf (resi, bagian UUID). Telepon dan rekening tetap tersimpan, karena CS membutuhkannya dan kontak sudah ada di order (keputusan PO 2026-12-06).
+  - **Sebelum dikirim ke penyedia:** semua deret angka ≥ 12 digit, email, dan telepon (pola) diganti penanda. Data pelanggan order dicocokkan per token, tidak peka huruf besar-kecil, dengan whitespace/tanda baca fleksibel: setiap token nama ≥ 3 huruf sebagai kata utuh, alamat (dengan "Jl"/"Jalan" setara), email, dan telepon (+62/62 setara 0).
 
-  Teks yang tersimpan (tanpa nomor panjang) hanya ada di database layanan.
+  Teks yang tersimpan hanya ada di database layanan.
 - REQ-004-5 (A4): Teks keluhan diperlakukan sebagai data tak tepercaya. Instruksi sistem terpisah dari data, dan model tidak punya tool. Keluaran hanya dipakai sebagai nilai enum, angka, dan teks polos (tidak pernah dieksekusi atau dirender sebagai HTML). Instruksi yang disisipkan di keluhan tidak boleh mengubah hasil di luar penilaian isi keluhan.
 - REQ-004-6 (A9): Setiap panggilan model punya timeout. Retry hanya untuk 429/5xx/timeout, dengan backoff dan batas. Setelah sejumlah kegagalan beruntun, worker berhenti sementara (circuit breaker). Penyedia yang mati tidak pernah menggagalkan pengiriman keluhan.
 - REQ-004-7 (A2, A3): Prompt dan ID model disimpan di repo dan di-pin. Set eval ±40 kasus sintetis (umum, batas, prompt injection, teks penuh data pribadi) dijalankan otomatis bila prompt, model, atau set eval berubah. Merge diblokir bila ambang kualitas tidak tercapai.
@@ -113,3 +113,4 @@ Tidak ada. Dikonfirmasi PO saat G1 (ditanyakan langsung di sesi):
 | 2026-12-06 | Revisi atas review agen CI putaran 2 (disetujui PO di sesi): AC-004-13 dipisah (POST 20/detik; klasifikasi diuji 2/detik, worker paralel 4 + batch beruntun); nomor kartu/angka panjang disamarkan sebelum disimpan; `trace_id` + perkiraan biaya di log (A7); circuit breaker setengah terbuka; pola angka berspasi | REQ-004-4, REQ-004-8, AC-004-13, TC-004-11, -12, -23, -31 | PO, 2026-12-06 15:56 WIB (di sesi) |
 | 2026-12-06 | Penyelarasan atas review agen CI putaran 3 (tanpa perubahan keputusan): AC-004-5 menyebut eksplisit perlakuan konten kosong dan deteksi data pelanggan order; `trace_id` di model data; override `DEEPSEEK_API_URL` hanya di dev/test; kode `INTERNAL`; penugasan TC-004-31 | AC-004-5, plan, tasks | Agen (penyelarasan; keputusan tetap dari G1 dan revisi yang disetujui PO) |
 | 2026-12-06 | AC-004-8 diselaraskan dengan ADR 0004 (review agen CI putaran 5): "tepat satu panggilan" berlaku tanpa worker mati; dengan worker mati paling banyak satu panggilan tambahan, transisi tetap tepat satu | AC-004-8, TC-004-18 | Agen (penyelarasan dengan ADR yang disetujui PO) |
+| 2026-12-06 | Revisi atas review security T1 (disetujui PO di sesi): penyamaran nama/alamat per token dengan whitespace/tanda baca fleksibel (bukan nilai utuh); saat simpan hanya nomor kartu (Luhn 13–19) dan NIK (16 digit) yang disamarkan, resi/UUID/telepon tetap; normalisasi Unicode dan pemisah digit diperluas; telepon pelanggan dicocokkan eksak | REQ-004-4, TC-004-11, -12 | PO, 2026-12-06 16:30 WIB (di sesi) |

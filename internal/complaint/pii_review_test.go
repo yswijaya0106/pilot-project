@@ -26,7 +26,7 @@ func TestReviewP1_Separators(t *testing.T) {
 	for _, v := range []string{
 		"4111.1111.1111.1111", "4111  1111  1111  1111", "4111 – 1111 – 1111 – 1111", "4111_1111_1111_1111",
 		"3174.0123.4567.8901", "3174/0123/4567/8901", "0812.3456.7890", "(0812) 3456 7890",
-		"+62 (812) 3456-7890", "0812 - 3456 - 7890", "０８１２３４５６７８９０", "0812​3456​7890",
+		"+62 (812) 3456-7890", "0812 - 3456 - 7890", "０８１２３４５６７８９０", "0812\u200b3456\u200b7890",
 	} {
 		if got := MaskForModel("x "+v+" y", cust); strings.ContainsAny(stripMarks(got), "0123456789") {
 			t.Errorf("model: %q lolos: %q", v, got)
@@ -45,7 +45,7 @@ func TestReviewS1_StoredOnlyCardsAndNIK(t *testing.T) {
 			t.Errorf("simpan: %q lolos: %q", v, got)
 		}
 	}
-	for _, v := range []string{"JNE1234567890123", "resi JP12345678901234", "order 123e4567-e89b-12d3-a456-426614174000", "telp 0812 3456 7890", "rek 1234567890123"} {
+	for _, v := range []string{"JNE1234567890123", "resi JP12345678901234", "resi JNE4111111111111111", "kode AB3174012345678901X", "order 123e4567-e89b-12d3-a456-426614174000", "telp 0812 3456 7890", "rek 1234567890123"} {
 		if got := MaskStored(v); got != v {
 			t.Errorf("simpan: %q ikut berubah: %q", v, got)
 		}
@@ -57,7 +57,7 @@ func TestReviewS1_StoredOnlyCardsAndNIK(t *testing.T) {
 
 // P2 + keputusan PO: setiap token nama ≥ 3 huruf disamarkan sebagai kata utuh; whitespace/tanda baca fleksibel.
 func TestReviewP2_NameTokensAndAddress(t *testing.T) {
-	for _, v := range []string{"Saya Budi kecewa", "Budi  Uji", "Budi\nUji", "Bu​di Uji", "pak budi, tolong", "Uji di sini"} {
+	for _, v := range []string{"Saya Budi kecewa", "Budi  Uji", "Budi\nUji", "Bu\u200bdi Uji", "pak budi, tolong", "Uji di sini"} {
 		got := MaskForModel(v, cust)
 		if strings.Contains(strings.ToLower(got), "budi") || strings.Contains(got, "Uji ") || strings.HasPrefix(got, "Uji") {
 			t.Errorf("nama lolos dari %q: %q", v, got)
@@ -87,7 +87,7 @@ func TestReviewS2_EmailVariants(t *testing.T) {
 
 // P3: ringkasan berisi NUL/kontrol/zero-width/bidi/U+FFFD ditolak sebagai keluaran tidak valid.
 func TestReviewP3_ControlCharsInSummary(t *testing.T) {
-	for _, sum := range []string{`x\u0000y`, `​`, `‮abc`, `ok\u0007`, `�`} {
+	for _, sum := range []string{`x\u0000y`, `\u200b`, `\u202eabc`, `ok\u0007`, `�`} {
 		if _, err := ParseOutput(out("LAINNYA", "NORMAL", "0.9", sum)); !errors.Is(err, ErrInvalidOutput) {
 			t.Errorf("ringkasan %q: err = %v", sum, err)
 		}
