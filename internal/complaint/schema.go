@@ -80,11 +80,16 @@ func (o outputJSON) result() (Result, error) {
 		return Result{}, ErrInvalidOutput
 	}
 	r := Result{Category: *o.Category, Priority: *o.Priority, Confidence: *o.Confidence, Summary: strings.TrimSpace(*o.Summary)}
-	n := utf8.RuneCountInString(r.Summary)
-	if !categories[r.Category] || !priorities[r.Priority] || r.Confidence < 0 || r.Confidence > 1 || n < 1 || n > maxSummaryRunes {
+	if !r.valid() {
 		return Result{}, ErrInvalidOutput
 	}
 	return r, nil
+}
+
+func (r Result) valid() bool {
+	n := utf8.RuneCountInString(r.Summary)
+	return categories[r.Category] && priorities[r.Priority] && r.Confidence >= 0 && r.Confidence <= 1 &&
+		n >= 1 && n <= maxSummaryRunes
 }
 
 // Decide menentukan status dari keluaran yang valid: ringkasan berisi data pribadi → triase (ringkasan dibuang);

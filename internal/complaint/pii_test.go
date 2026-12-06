@@ -36,6 +36,12 @@ func TestTC004_11_MaskStored(t *testing.T) {
 	if !strings.Contains(got, "budi.uji@example.test") {
 		t.Fatalf("email ikut disamarkan saat simpan: %s", got)
 	}
+	// Telepon (≥ 12 digit) bukan nomor kartu: tetap tersimpan, karena kontak pelanggan memang sudah ada di order.
+	for _, phone := range []string{"0812 3456 7890", "+62 812-3456-7890", "6281234567890"} {
+		if got := MaskStored("telp " + phone); !strings.Contains(got, phone) {
+			t.Errorf("telepon %q ikut disamarkan saat simpan: %s", phone, got)
+		}
+	}
 }
 
 // TC-004-12 (AC-004-6): batas pola penyamaran.
