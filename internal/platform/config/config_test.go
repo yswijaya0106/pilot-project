@@ -175,3 +175,24 @@ func checkURLOverrideRejected(t *testing.T) {
 		}
 	}
 }
+
+// Review security T1 (P5, S5): override URL hanya loopback (tidak bergantung pada default APP_ENV); URL dan kunci divalidasi.
+func TestReviewP5_URLOverrideLoopbackOnly(t *testing.T) {
+	for _, u := range []string{"https://evil.example.test/chat", "http://user:pw@127.0.0.1:9/chat", "ftp://127.0.0.1/x", "http://"} {
+		if _, err := Load(env(map[string]string{"DEEPSEEK_API_URL": u})); err == nil {
+			t.Errorf("override %q diterima (APP_ENV default)", u)
+		}
+	}
+	for _, u := range []string{"http://127.0.0.1:9/chat", "http://localhost:8099/v1/chat", "http://[::1]:9/chat"} {
+		if _, err := Load(env(map[string]string{"DEEPSEEK_API_URL": u})); err != nil {
+			t.Errorf("override loopback %q ditolak: %v", u, err)
+		}
+	}
+	cfg, err := Load(env(map[string]string{"DEEPSEEK_API_KEY": validDeepSeekKey + "\n"}))
+	if err != nil || cfg.DeepSeekAPIKey != validDeepSeekKey {
+		t.Fatalf("kunci tidak di-trim: %v", err)
+	}
+	if _, err := Load(env(map[string]string{"DEEPSEEK_API_KEY": "pendek-sekali"})); err == nil || strings.Contains(err.Error(), "pendek-sekali") {
+		t.Fatalf("kunci pendek: err = %v", err)
+	}
+}

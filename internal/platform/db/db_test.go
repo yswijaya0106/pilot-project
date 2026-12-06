@@ -403,6 +403,10 @@ func TestMigration0006_ComplaintConstraints(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE complaints SET status = 'CLASSIFIED', category = 'PEMBAYARAN', priority = 'TINGGI', confidence = 0.9, summary = 'ringkas' WHERE id = $1`, cid); err != nil {
 		t.Fatalf("CLASSIFIED lengkap ditolak: %v", err)
 	}
+	// Review security T1 (P4): invarian status ↔ hasil dan pasangan sewa dijaga database.
+	checkViolation(t, pool, "triase dengan hasil", "UPDATE complaints SET status = 'PERLU_TRIASE', triage_reason = 'PII_IN_OUTPUT' WHERE id = '"+cid+"'")
+	checkViolation(t, pool, "CLASSIFIED dengan alasan triase", "UPDATE complaints SET triage_reason = 'LOW_CONFIDENCE' WHERE id = '"+cid+"'")
+	checkViolation(t, pool, "sewa setengah", "UPDATE complaints SET lease_token = gen_random_uuid() WHERE id = '"+cid+"'")
 	if _, err := pool.Exec(ctx, `INSERT INTO complaint_status_history (complaint_id, from_status, to_status, reason) VALUES ($1, 'RECEIVED', 'CLASSIFIED', 'classified')`, cid); err != nil {
 		t.Fatalf("riwayat: %v", err)
 	}
