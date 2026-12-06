@@ -11,7 +11,7 @@ Modul baru `internal/complaint` dengan tiga bagian:
 ## Pekerjaan pendukung (bukan requirement)
 - Migrasi 0006 (`complaints`, `complaint_status_history` append-only memakai fungsi trigger fitur 002).
 - Kode error `RATE_LIMITED` (429).
-- Konfigurasi `COMPLAINT_CLASSIFIER_ENABLED` (kill switch, default `true`). Bila aktif, `DEEPSEEK_API_KEY` wajib, dan startup gagal tanpa kunci (pola TC-003-26). `DEEPSEEK_API_URL` bisa diganti hanya untuk test/load test (penyedia tiruan).
+- Konfigurasi `COMPLAINT_CLASSIFIER_ENABLED` (kill switch, default `true`). Bila aktif, `DEEPSEEK_API_KEY` wajib, dan startup gagal tanpa kunci (pola TC-003-26). `DEEPSEEK_API_URL` (penyedia tiruan untuk test/load test) hanya diterima bila `APP_ENV` = `dev` atau `test`; di `staging`/`production` startup gagal bila diisi, agar kunci tidak bisa dikirim ke host lain lewat konfigurasi.
 
 ## Komponen yang berubah
 | Komponen | Perubahan | Risiko |
@@ -114,7 +114,7 @@ complaints(id uuid PK, order_id uuid FK→orders, message text CHECK length 10..
   category text CHECK IN (7 kategori), priority text CHECK IN ('TINGGI','NORMAL'),
   confidence numeric(3,2) CHECK 0..1, summary text CHECK length ≤ 200,
   triage_reason text CHECK IN ('LOW_CONFIDENCE','INVALID_OUTPUT','PII_IN_OUTPUT','PROVIDER_FAILED'),
-  attempts int, next_attempt_at, lease_token uuid, lease_until, model text, prompt_version text, created_at, updated_at)
+  attempts int, next_attempt_at, lease_token uuid, lease_until, model text, prompt_version text, trace_id text, created_at, updated_at)
   + CHECK: CLASSIFIED ⇒ category, priority, confidence, summary terisi; PERLU_TRIASE ⇒ triage_reason terisi
   + index parsial (next_attempt_at) WHERE status = 'RECEIVED'; index (order_id, created_at)
 complaint_status_history(id, complaint_id FK, from_status, to_status, reason, created_at) + trigger append-only (reject_history_change, migrasi 0002)
@@ -137,6 +137,7 @@ complaint_status_history(id, complaint_id FK, from_status, to_status, reason, cr
 | `IDEMPOTENCY_KEY_REUSED` | 422 | Key sama, isi berbeda | Tidak (key baru) |
 | `RATE_LIMITED` | 429 | ≥ 5 keluhan per order dalam 24 jam | Ya, setelah jendela |
 | `UNAVAILABLE` | 503 | `lock_timeout`/timeout | Ya, key sama |
+| `INTERNAL` | 500 | Error tak terduga (detail hanya di log) | Ya, key sama (klaim idempotency ikut batal) |
 
 ## Threat model (STRIDE ringkas)
 | Aset/alur | Ancaman | Mitigasi | Test/verifikasi |
