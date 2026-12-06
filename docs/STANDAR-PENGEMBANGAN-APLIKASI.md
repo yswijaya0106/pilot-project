@@ -1,6 +1,6 @@
 # Standar Pengembangan Aplikasi Berbasis AI Agent
 
-> **Versi:** 1.18 · **Berlaku sejak:** 2026-12-02 · **Pemilik:** tech lead tim yang mengadopsi standar ini (tulis namanya di salinan repo)
+> **Versi:** 1.19 · **Berlaku sejak:** 2026-12-02 · **Pemilik:** tech lead tim yang mengadopsi standar ini (tulis namanya di salinan repo)
 > **Lokasi di repo:** `docs/STANDAR-PENGEMBANGAN-APLIKASI.md` (dokumen lengkap) + `docs/STANDAR-INTI.md` (ringkasan wajib, dirujuk dari `CLAUDE.md`)
 
 Dokumen ini adalah **acuan wajib** untuk setiap aplikasi, service, dan microservice yang dikembangkan tim, dari BRD/SRS sampai operasi. Tujuannya tiga: **efektif** (yang dibangun sesuai BRD, SRS, dan desain detail), **efisien** (hemat memori, CPU, storage, jaringan, koneksi database, dan baris kode), serta **hemat token** saat memakai agen AI. Semua developer dan semua agen AI (Claude Code, subagent, Claude di CI) mengikuti standar ini. Bila ada konflik, urutan prioritasnya: **constitution proyek → dokumen ini → kebiasaan tim**.
@@ -15,6 +15,7 @@ Dokumen ini adalah **acuan wajib** untuk setiap aplikasi, service, dan microserv
 
 | Versi | Tanggal | Ringkasan perubahan |
 |---|---|---|
+| 1.19 | 2026-12-04 | Fitur AI/LLM dengan RAG (1.4): eval retrieval dipisah dari eval jawaban dan aturan LLM-as-judge (A2), parameter generasi ikut di-pin (A3), moderasi konten (A4), kutipan sumber diverifikasi otomatis (A5), eval ulang sampel trafik produksi (A7), aturan baru A11 (parameter RAG di-pin; ganti embedding/chunking = indeks ulang + eval penuh) dan A12 (urutan prompt → few-shot → RAG → fine-tune); baris di 7.2, 11.0, `plan.md` (12.4), checklist PR (12.9), dan 12.20 |
 | 1.18 | 2026-12-04 | Hasil pilot fitur Besar kedua (003, diukur terhadap v1.17; total 21 friksi; 12.20): bukti uji mutasi manual untuk properti kritis, lapis pengaman kedua diuji terpisah, dan test konkurensi membuktikan setiap cabang balapan (7.2); secret uji berentropi rendah dan secret scan lokal sebelum commit (8) |
 | 1.17 | 2026-12-04 | Hasil pilot rollout tahap 1 (dry-run fitur Sedang dan Besar, 19 friksi; 12.20): keputusan gerbang ditanyakan di kanal interaktif, checkbox PR tidak dihitung (3); review subagent konteks bersih wajib untuk tingkat Besar di semua profil (G6, 12.14); ketentuan tim satu orang dan merge tetap tindakan manusia (12.14); `[DEFAULT]` untuk butir non-blocking (G1, 11.0, 12.3); kontrak OpenAPI divalidasi otomatis sejak fase 3 (G2, 7.2); parameter runtime test integrasi sama dengan produksi dan metode coverage lintas paket (7.2); aturan PR bertumpuk (6.1); repo publik dan identitas bot untuk agen lokal (8); metrik waktu otomatis dari git/Git hosting (9); pola agen review GitHub (12.10); pekerjaan pendukung di plan (12.4); CI fase 0 bersyarat (11.1) |
 | 1.16 | 2026-12-04 | Parameter harness (4.6.1): pengaturan dengan nilai awal (konteks, ukuran tugas, otonomi, batas run, model, tool, umpan balik, orkestrasi, status multi-sesi, isolasi), indikator benar/efektif/efisien beserta target, dan tabel gejala → penyebab → tindakan; bagian Parameter di template `HARNESS.md` (12.24) |
@@ -255,15 +256,17 @@ Berlaku bila aplikasi **memanggil LLM saat runtime**: chatbot, RAG di atas dokum
 | # | Aturan | Ditegakkan dengan |
 |---|---|---|
 | A1 | **Kontrak fitur di spec:** tugas fitur, input, output terstruktur (skema JSON bila output dipakai kode), perilaku saat gagal atau tidak yakin, dan NFR khusus: p95 latency, biaya per request (atau per pengguna per bulan), dan ambang kualitas dari eval. | G1, `plan.md` bagian Fitur AI (12.4) |
-| A2 | **Eval adalah test untuk perilaku model.** Setiap fitur punya set eval di repo (mulai ±30–50 kasus: umum, batas, adversarial/prompt injection, data yang harus ditolak), dijalankan di CI setiap kali prompt, model, retrieval, atau tool berubah. Hasil dinilai agregat terhadap ambang di constitution dan baseline branch tujuan, bukan per kasus. Unit test tetap deterministik dengan LLM di-mock (7.2); eval adalah lapisan terpisah. | G4, 7.2 |
-| A3 | **Prompt dan model diperlakukan sebagai kode:** prompt disimpan di repo dan diubah lewat PR; ID model di-pin; ganti model atau provider = jalankan eval penuh sebelum merge. | Review, CI |
-| A4 | **Guardrail input:** input pengguna, dokumen hasil retrieval, dan output tool adalah data tak tepercaya (prompt injection). Instruksi sistem dipisah dari data; LLM tidak pernah memegang secret atau credential. Tool yang bisa dipanggil fitur di-allowlist dengan hak minimal; aksi tulis, pembayaran, atau yang tidak bisa dibatalkan butuh konfirmasi pengguna atau manusia. | Review keamanan, eval adversarial |
-| A5 | **Guardrail output:** output divalidasi terhadap skema sebelum dipakai; tidak pernah dieksekusi sebagai kode, SQL, shell, atau HTML tanpa sanitasi (XSS); RAG menyertakan sumber; output yang gagal validasi memakai fallback yang ditentukan di spec, bukan diteruskan. | Unit test validator, eval |
+| A2 | **Eval adalah test untuk perilaku model.** Setiap fitur punya set eval di repo (mulai ±30–50 kasus: umum, batas, adversarial/prompt injection, data yang harus ditolak), dijalankan di CI setiap kali prompt, model, retrieval, atau tool berubah. Hasil dinilai agregat terhadap ambang di constitution dan baseline branch tujuan, bukan per kasus. Fitur RAG punya dua lapis eval: **retrieval** (dokumen yang benar terambil, mis. recall@k) dan **jawaban** (setia pada sumber, relevan), supaya kegagalan bisa ditelusuri ke lapis yang salah. Bila memakai **LLM-as-judge**: rubrik disimpan di repo, model judge di-pin dan sebaiknya berbeda dari model yang dinilai, dan judge dikalibrasi terhadap label manusia (mis. ≥ 50 kasus) sebelum skornya dipakai sebagai gerbang; kasus keamanan tetap ditinjau manusia. Unit test tetap deterministik dengan LLM di-mock (7.2); eval adalah lapisan terpisah. | G4, 7.2 |
+| A3 | **Prompt dan model diperlakukan sebagai kode:** prompt (termasuk contoh few-shot) disimpan di repo dan diubah lewat PR; ID model dan parameter generasi (mis. `temperature`, `max_tokens`) di-pin; ganti model atau provider = jalankan eval penuh sebelum merge. | Review, CI |
+| A4 | **Guardrail input:** input pengguna, dokumen hasil retrieval, dan output tool adalah data tak tepercaya (prompt injection). Instruksi sistem dipisah dari data; LLM tidak pernah memegang secret atau credential. Tool yang bisa dipanggil fitur di-allowlist dengan hak minimal; aksi tulis, pembayaran, atau yang tidak bisa dibatalkan butuh konfirmasi pengguna atau manusia. Fitur generatif untuk pengguna umum memakai moderasi konten (input dan output) sesuai kebijakan produk. | Review keamanan, eval adversarial |
+| A5 | **Guardrail output:** output divalidasi terhadap skema sebelum dipakai; tidak pernah dieksekusi sebagai kode, SQL, shell, atau HTML tanpa sanitasi (XSS); RAG menyertakan sumber, dan setiap kutipan dicek otomatis benar-benar ada di dokumen yang diambil; bila tidak cocok atau sumber tidak memadai, fitur menjawab "tidak tahu" sesuai spec, bukan menebak; output yang gagal validasi memakai fallback yang ditentukan di spec, bukan diteruskan. | Unit test validator, eval |
 | A6 | **Data & privasi:** data yang dikirim ke penyedia model tercatat di tabel klasifikasi data `plan.md`; data pribadi diminimalkan atau disamarkan sebelum dikirim; penyedia dan kebijakan retensinya disetujui (mis. zero data retention bila wajib), sesuai UU PDP. RAG menghormati hak akses: pengguna hanya bisa memperoleh jawaban dari dokumen yang boleh ia lihat. | Review desain, test hak akses |
-| A7 | **Observability:** setiap panggilan model mencatat model, versi prompt, token masuk/keluar, token dari cache, latency, biaya, alasan berhenti, dan hasil guardrail, dengan `trace_id` yang sama (1.3), mengikuti konvensi semantik GenAI OpenTelemetry. Isi prompt dan respons mentah **tidak** masuk log produksi kecuali tersamar dan disetujui (L7). Metrik kualitas produksi: umpan balik pengguna, rasio fallback/penolakan. | Dashboard per fitur |
+| A7 | **Observability:** setiap panggilan model mencatat model, versi prompt, token masuk/keluar, token dari cache, latency, biaya, alasan berhenti, dan hasil guardrail, dengan `trace_id` yang sama (1.3), mengikuti konvensi semantik GenAI OpenTelemetry. Isi prompt dan respons mentah **tidak** masuk log produksi kecuali tersamar dan disetujui (L7). Metrik kualitas produksi: umpan balik pengguna, rasio fallback/penolakan. Sampel trafik produksi (tersamar) dinilai ulang berkala dengan set eval yang sama untuk mendeteksi drift; kasus gagal yang ditemukan ditambahkan ke set eval. | Dashboard per fitur |
 | A8 | **Biaya & efisiensi:** anggaran biaya per request dipantau; prefix statis (instruksi sistem, definisi tool, dokumen tetap) memakai prompt caching; model dipilih sesuai beban (4.2); `max_tokens` dibatasi; rate limit per pengguna; pekerjaan offline (pengayaan data, klasifikasi massal) memakai Batch API (4.3). | Metrik biaya, review |
 | A9 | **Ketahanan:** timeout di setiap panggilan model; retry hanya untuk error sementara (429/5xx) dengan backoff dan batas; fallback ke model/provider lain atau degradasi fitur yang jelas bagi pengguna; circuit breaker (1.2). | Test kegagalan provider |
 | A10 | **Agen di dalam produk:** otonomi adalah biaya, bukan fitur. Batas langkah, waktu, dan biaya per run; manusia menyetujui aksi yang tidak bisa dibatalkan; setiap aksi agen dicatat di audit trail (L9). | Review desain, audit trail |
+| A11 | **RAG sebagai konfigurasi:** model embedding, strategi dan ukuran chunk, overlap, metadata sumber (dokumen, halaman/bagian, versi), metode pencarian (dense, keyword, hybrid), top-k, dan reranker dicatat di repo dan di-pin. Ganti model embedding atau strategi chunk = indeks ulang + eval penuh sebelum dipakai produksi. Indeks diperbarui saat dokumen sumber berubah atau dihapus, dengan hak akses ikut tersinkron (A6). Konteks yang dikirim ke model dibatasi anggaran token (A8). | Review, eval retrieval |
+| A12 | **Teknik paling sederhana yang lulus eval:** urutan percobaan prompt → few-shot → RAG → fine-tune. Fine-tuning dipakai hanya bila eval membuktikan langkah sebelumnya tidak cukup; model hasil fine-tune diperlakukan sebagai artefak berversi (data latih, konfigurasi, skor eval), dan data latihnya tercatat di klasifikasi data (A6, UU PDP). | ADR, eval |
 
 ---
 
@@ -707,7 +710,7 @@ Target crash-free users dan ANR ditetapkan di constitution (12.2, prinsip 6). At
 | E2E | Test case berkelas `Auto-E2E` (7.4), minimal alur kritis bisnis (login, transaksi, pembayaran) | Sedikit tetapi stabil; suite dan loop agentic di 7.5 |
 | Performa & sumber daya | NFR latency/throughput/startup/ukuran app di spec; soak test untuk service tingkat Besar dan perubahan pool/cache/konkurensi (1.2) | Dibandingkan dengan anggaran di constitution; memori dan koneksi harus datar selama soak |
 | Keamanan dinamis (DAST/pentest) | Tingkat Besar yang menyentuh auth, pembayaran, data pribadi; sebelum rilis mayor | Temuan kritis memblokir rilis |
-| Eval fitur AI/LLM | Fitur memanggil LLM saat runtime (1.4); setiap perubahan prompt, model, retrieval, atau tool | Dinilai agregat terhadap ambang constitution dan baseline; termasuk kasus adversarial; unit test tetap memakai LLM yang di-mock |
+| Eval fitur AI/LLM | Fitur memanggil LLM saat runtime (1.4); setiap perubahan prompt, model, parameter RAG, retrieval, atau tool | Dinilai agregat terhadap ambang constitution dan baseline; termasuk kasus adversarial; RAG: eval retrieval dan jawaban terpisah; judge terkalibrasi; unit test tetap memakai LLM yang di-mock |
 | Aksesibilitas & lokalisasi | Layar baru yang dipakai pengguna akhir | Label aksesibilitas, ukuran sentuh, teks dari file l10n |
 
 **Mutu test (berlaku untuk manusia dan agen):**
@@ -976,7 +979,7 @@ Cara memulai proyek baru: kirim link standar ini bersama konteks aplikasi (brief
 | Tim & waktu | Jumlah dan keahlian tim, ada QA/arsitek? Tenggat dan milestone? | B |
 | Rilis | Rilis bertahap, feature flag, jalur toko aplikasi? | |
 | QA | Tool test management dan E2E yang dipakai (mis. Katalon), matriks perangkat/browser? | |
-| Fitur AI | Apakah aplikasi memanggil LLM saat runtime (chatbot, RAG, ringkasan, agen)? Data apa yang dikirim ke penyedia model, dan berapa anggaran biaya per request (1.4)? | B |
+| Fitur AI | Apakah aplikasi memanggil LLM saat runtime (chatbot, RAG, ringkasan, agen)? Data apa yang dikirim ke penyedia model, dan berapa anggaran biaya per request (1.4)? Bila RAG: dokumen apa, seberapa sering berubah, dan siapa yang boleh melihat masing-masing (A6, A11)? | B |
 | Existing | Untuk aplikasi existing: repo, kondisi test saat ini, utang teknis yang diketahui (11.2)? | B |
 
 Prompt pembuka yang cukup: *"Ikuti standar ini: <link>. Jalankan kickoff 11.0 untuk konteks berikut: <konteks/lampiran>."*
@@ -1188,7 +1191,8 @@ Tingkat: <Kecil | Sedang | Besar> (lihat 2.1)
 | Aspek | Keputusan |
 | Model & versi prompt (di-pin) | |
 | Output terstruktur & fallback | |
-| Set eval & ambang lulus | |
+| Set eval & ambang lulus; model judge & kalibrasinya | |
+| RAG: model embedding, chunk (ukuran/overlap), pencarian, top-k, reranker, pembaruan indeks | |
 | Guardrail input/output, tool yang di-allowlist | |
 | Data yang dikirim ke provider & retensinya | |
 | Anggaran biaya per request, caching, `max_tokens` | |
@@ -1325,7 +1329,7 @@ Spec: specs/NNN-... · Tugas: T<n> · AC: AC-NNN-<n> · Tingkat: <Kecil|Sedang|B
 - [ ] Diff coverage memenuhi target; test case (`TC`) terkait tercantum
 - [ ] Efisiensi (1.2): resource ditutup, timeout di panggilan keluar, tanpa N+1 atau struktur tanpa batas; `EXPLAIN` untuk query baru di tabel besar
 - [ ] Logging (1.3): logger standar proyek, field wajib + `trace_id`, error dicatat sekali, tanpa log di loop, tanpa data pribadi/secret (test redaksi bila menyentuh data pribadi)
-- [ ] Fitur AI/LLM (1.4): eval lulus dan tidak regresi, prompt/model di-pin, output divalidasi, tanpa data pribadi mentah ke provider atau log (atau tidak ada fitur AI)
+- [ ] Fitur AI/LLM (1.4): eval lulus dan tidak regresi, prompt/model/parameter di-pin, output divalidasi, perubahan parameter RAG disertai indeks ulang + eval penuh, tanpa data pribadi mentah ke provider atau log (atau tidak ada fitur AI)
 - [ ] Test ditulis sebelum implementasi
 - [ ] Tidak ada secret / data pelanggan asli
 - [ ] Dependency baru/naik versi: alasan tertulis + approval tech lead (atau tidak ada)
@@ -1739,6 +1743,7 @@ Setiap review atau evaluasi terhadap standar ini dicatat di sini beserta putusan
 | 1.18 | Pilot fitur 003 (Besar) diukur terhadap v1.17: 6/6 keputusan gerbang dijawab di sesi, review subagent di 4/4 tugas kode menemukan 10 masalah perlu perbaikan (0 salah), tanpa PR bertumpuk walau satu PR tertunda 2 j 25 m | Aturan 1.17 dipertahankan | 3, G6, 6.1, 9 |
 | 1.18 | F20: test properti kritis (urutan kunci, `lock_timeout`, kunci order) lolos walau implementasinya dirusak; test balapan job/webhook lolos secara vakum (satu pihak selalu menang) | Diterima | 7.2 |
 | 1.18 | F21: secret uji sintetis yang menyerupai kunci baru tertangkap secret scan CI setelah push; riwayat PR disusun ulang | Diterima | 8 |
+| 1.19 | Masukan materi belajar LLM (RAG, evaluasi, guardrail, LLMOps) dibandingkan dengan 1.4: parameter RAG, eval retrieval, kalibrasi LLM-as-judge, verifikasi kutipan, drift produksi, dan kapan fine-tuning belum diatur | Diterima | 1.4 |
 
 ### 12.21 Skill logging `.claude/skills/logging/SKILL.md`
 

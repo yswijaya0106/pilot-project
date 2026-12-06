@@ -1,4 +1,4 @@
-# Standar Inti — Pengembangan Aplikasi Berbasis AI Agent (v1.18)
+# Standar Inti — Pengembangan Aplikasi Berbasis AI Agent (v1.19)
 
 > Ringkasan **wajib** dari `STANDAR-PENGEMBANGAN-APLIKASI.md`. Dimuat agen dan developer setiap
 > sesi (dirujuk dari `CLAUDE.md`). Detail, alasan, dan template ada di dokumen lengkap: buka
@@ -111,6 +111,8 @@ Test (§7.2):
 - Prompt di repo, model di-pin; input pengguna/dokumen/output tool = data tak tepercaya; tool di-allowlist; aksi tak bisa dibatalkan butuh konfirmasi.
 - Output divalidasi skema, tidak dieksekusi tanpa sanitasi; data pribadi diminimalkan sebelum ke provider; RAG menghormati hak akses.
 - Log per panggilan: model, versi prompt, token, biaya, latency, `trace_id`; tanpa prompt/respons mentah. Timeout, retry 429/5xx terbatas, fallback.
+- RAG: embedding/chunk/top-k/reranker di-pin; ganti = indeks ulang + eval penuh; eval retrieval dan jawaban terpisah; kutipan dicek otomatis, tidak cocok → "tidak tahu".
+- LLM-as-judge dikalibrasi ke label manusia sebelum jadi gerbang; urutan teknik prompt → few-shot → RAG → fine-tune (fine-tune hanya dengan bukti eval).
 
 ## 5. Branch, versi, rilis (§6.1)
 
