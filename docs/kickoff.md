@@ -42,7 +42,7 @@ Layanan backend pemesanan untuk toko daring kecil: pelanggan melihat katalog, ch
 | HTTP | `net/http` standard library | Gin/Echo: dependency tambahan tanpa manfaat nyata |
 | DB | PostgreSQL + pgx v5, SQL eksplisit | ORM: sulit di-`EXPLAIN`, risiko N+1 tersembunyi |
 | Event | Tabel outbox + worker dalam proses | Broker (Kafka/RabbitMQ): belum dibutuhkan |
-| Fitur AI | Panggilan Claude API dengan output terstruktur, di balik interface; eval di CI | Model lokal: kualitas dan biaya operasional belum sebanding untuk pilot |
+| Fitur AI | Panggilan LLM dengan output terstruktur, di balik interface; eval di CI. Penyedia: DeepSeek (Q2, dijawab 2026-12-06; rekomendasi awal Claude API) | Model lokal: kualitas dan biaya operasional belum sebanding untuk pilot |
 
 **Anggaran sumber daya awal (1.2, baseline awal):** p95 baca ≤ 200 ms, checkout ≤ 500 ms; memori ≤ 128 MB; pool DB ≤ 10; startup ≤ 5 s (constitution 4, 10).
 
@@ -79,7 +79,7 @@ Layanan backend pemesanan untuk toko daring kecil: pelanggan melihat katalog, ch
 | # | Pertanyaan | Default yang dipakai | Penjawab | Tenggat |
 |---|---|---|---|---|
 | Q1 | Konfirmasi asumsi S3–S6 | Seperti tabel A | PO | Sebelum G1 fitur 001 |
-| Q2 | Penyedia LLM untuk fitur 004 dan kebijakan data | Claude API, teks keluhan disamarkan sebelum dikirim | PO | Sebelum spec 004 |
+| Q2 | Penyedia LLM untuk fitur 004 dan kebijakan data | **Dijawab 2026-12-06 (PO, di sesi): DeepSeek**, teks keluhan disamarkan sebelum dikirim (default awal: Claude API) | PO | Sebelum spec 004 |
 | Q3 | Autentikasi admin (BR-5) | Ditunda ke fitur 005; 001 hanya endpoint baca publik | PO | Sebelum spec 005 |
 
 ## H. Langkah berikutnya

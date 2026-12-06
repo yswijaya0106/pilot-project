@@ -1,0 +1,76 @@
+openapi: 3.1.0
+info:
+  title: pilot-order — keluhan
+  version: 0.1.0
+  description: Kontrak fitur 004 (specs/004-klasifikasi-keluhan/spec.md). Klasifikasi berjalan asinkron; respons hanya konfirmasi diterima. Data sintetis.
+paths:
+  /v1/orders/{id}/complaints:
+    post:
+      operationId: submitComplaint
+      summary: Kirim keluhan untuk order milik pemegang token (REQ-004-1)
+      security:
+        - cartToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              additionalProperties: false
+              properties:
+                message: { type: string, minLength: 10, maxLength: 2000, description: "Teks keluhan; tidak pernah dicatat di log" }
+      responses:
+        "202":
+          description: Keluhan diterima (atau replay untuk key yang sama); klasifikasi berjalan asinkron
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Complaint" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    cartToken:
+      type: http
+      scheme: bearer
+  schemas:
+    Complaint:
+      type: object
+      required: [id, order_id, status, created_at]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        order_id: { type: string, format: uuid }
+        status: { type: string, enum: [RECEIVED] }
+        created_at: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [VALIDATION_ERROR, ORDER_NOT_FOUND, IDEMPOTENCY_KEY_REUSED, RATE_LIMITED, INTERNAL, UNAVAILABLE]
+            message: { type: string }
+            fields: { type: array, items: { type: string } }
+  responses:
+    Error:
+      description: Error standar
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
