@@ -1,6 +1,6 @@
 # Standar Pengembangan Aplikasi Berbasis AI Agent
 
-> **Versi:** 1.19 · **Berlaku sejak:** 2026-12-02 · **Pemilik:** tech lead tim yang mengadopsi standar ini (tulis namanya di salinan repo)
+> **Versi:** 1.20 · **Berlaku sejak:** 2026-12-02 · **Pemilik:** tech lead tim yang mengadopsi standar ini (tulis namanya di salinan repo)
 > **Lokasi di repo:** `docs/STANDAR-PENGEMBANGAN-APLIKASI.md` (dokumen lengkap) + `docs/STANDAR-INTI.md` (ringkasan wajib, dirujuk dari `CLAUDE.md`)
 
 Dokumen ini adalah **acuan wajib** untuk setiap aplikasi, service, dan microservice yang dikembangkan tim, dari BRD/SRS sampai operasi. Tujuannya tiga: **efektif** (yang dibangun sesuai BRD, SRS, dan desain detail), **efisien** (hemat memori, CPU, storage, jaringan, koneksi database, dan baris kode), serta **hemat token** saat memakai agen AI. Semua developer dan semua agen AI (Claude Code, subagent, Claude di CI) mengikuti standar ini. Bila ada konflik, urutan prioritasnya: **constitution proyek → dokumen ini → kebiasaan tim**.
@@ -15,6 +15,7 @@ Dokumen ini adalah **acuan wajib** untuk setiap aplikasi, service, dan microserv
 
 | Versi | Tanggal | Ringkasan perubahan |
 |---|---|---|
+| 1.20 | 2026-12-06 | Database & SQL (1.5): sepuluh aturan D1–D10 (query berparameter dan hak akun DB minimal, integritas di skema dan tipe data, desain index, perhitungan di DB, data besar dan laporan, batch dan backfill, konkurensi dan isolation level, partisi dan retensi, observasi query, test dengan volume realistis); baris di 9.1 (PR cacat tanam SQL injection), 11.0, `plan.md` (12.4), checklist PR (12.9), dan 12.20 |
 | 1.19 | 2026-12-04 | Fitur AI/LLM dengan RAG (1.4): eval retrieval dipisah dari eval jawaban dan aturan LLM-as-judge (A2), parameter generasi ikut di-pin (A3), moderasi konten (A4), kutipan sumber diverifikasi otomatis (A5), eval ulang sampel trafik produksi (A7), aturan baru A11 (parameter RAG di-pin; ganti embedding/chunking = indeks ulang + eval penuh) dan A12 (urutan prompt → few-shot → RAG → fine-tune); baris di 7.2, 11.0, `plan.md` (12.4), checklist PR (12.9), dan 12.20 |
 | 1.18 | 2026-12-04 | Hasil pilot fitur Besar kedua (003, diukur terhadap v1.17; total 21 friksi; 12.20): bukti uji mutasi manual untuk properti kritis, lapis pengaman kedua diuji terpisah, dan test konkurensi membuktikan setiap cabang balapan (7.2); secret uji berentropi rendah dan secret scan lokal sebelum commit (8) |
 | 1.17 | 2026-12-04 | Hasil pilot rollout tahap 1 (dry-run fitur Sedang dan Besar, 19 friksi; 12.20): keputusan gerbang ditanyakan di kanal interaktif, checkbox PR tidak dihitung (3); review subagent konteks bersih wajib untuk tingkat Besar di semua profil (G6, 12.14); ketentuan tim satu orang dan merge tetap tindakan manusia (12.14); `[DEFAULT]` untuk butir non-blocking (G1, 11.0, 12.3); kontrak OpenAPI divalidasi otomatis sejak fase 3 (G2, 7.2); parameter runtime test integrasi sama dengan produksi dan metode coverage lintas paket (7.2); aturan PR bertumpuk (6.1); repo publik dan identitas bot untuk agen lokal (8); metrik waktu otomatis dari git/Git hosting (9); pola agen review GitHub (12.10); pekerjaan pendukung di plan (12.4); CI fase 0 bersyarat (11.1) |
@@ -42,7 +43,7 @@ Dokumen ini adalah **acuan wajib** untuk setiap aplikasi, service, dan microserv
 
 ## Daftar isi
 
-1. [Prinsip utama](#1-prinsip-utama) — termasuk [1.2 Efisiensi sumber daya](#12-efisiensi-sumber-daya-aplikasi-service-dan-microservice) , [1.3 Standar logging](#13-standar-logging-service-microservice-dan-aplikasi), dan [1.4 Fitur AI/LLM](#14-aplikasi-dengan-fitur-aillm-opsional)
+1. [Prinsip utama](#1-prinsip-utama) — termasuk [1.2 Efisiensi sumber daya](#12-efisiensi-sumber-daya-aplikasi-service-dan-microservice) , [1.3 Standar logging](#13-standar-logging-service-microservice-dan-aplikasi), [1.4 Fitur AI/LLM](#14-aplikasi-dengan-fitur-aillm-opsional), dan [1.5 Database & SQL](#15-database--sql-prinsip-dan-data-besar)
 2. [Alur 9 fase: SRS sampai operasi](#2-alur-9-fase-srs-sampai-operasi)
 3. [Pembagian peran manusia vs agen](#3-pembagian-peran-manusia-vs-agen)
 4. [Pemanfaatan Claude secara agentic](#4-pemanfaatan-claude-secara-agentic) — termasuk [4.3 Hemat token](#43-hemat-token) , [4.4 Peta kode](#44-peta-kode-code-graph-opsional), [4.5 Kapan memakai agen](#45-kapan-memakai-agen-dan-seberapa-otonom), dan [4.6 Harness agen](#46-harness-agen-lingkungan-kerja-agen-sebagai-satu-sistem) dengan [4.6.1 Parameter harness](#461-parameter-harness)
@@ -267,6 +268,23 @@ Berlaku bila aplikasi **memanggil LLM saat runtime**: chatbot, RAG di atas dokum
 | A10 | **Agen di dalam produk:** otonomi adalah biaya, bukan fitur. Batas langkah, waktu, dan biaya per run; manusia menyetujui aksi yang tidak bisa dibatalkan; setiap aksi agen dicatat di audit trail (L9). | Review desain, audit trail |
 | A11 | **RAG sebagai konfigurasi:** model embedding, strategi dan ukuran chunk, overlap, metadata sumber (dokumen, halaman/bagian, versi), metode pencarian (dense, keyword, hybrid), top-k, dan reranker dicatat di repo dan di-pin. Ganti model embedding atau strategi chunk = indeks ulang + eval penuh sebelum dipakai produksi. Indeks diperbarui saat dokumen sumber berubah atau dihapus, dengan hak akses ikut tersinkron (A6). Konteks yang dikirim ke model dibatasi anggaran token (A8). | Review, eval retrieval |
 | A12 | **Teknik paling sederhana yang lulus eval:** urutan percobaan prompt → few-shot → RAG → fine-tune. Fine-tuning dipakai hanya bila eval membuktikan langkah sebelumnya tidak cukup; model hasil fine-tune diperlakukan sebagai artefak berversi (data latih, konfigurasi, skor eval), dan data latihnya tercatat di klasifikasi data (A6, UU PDP). | ADR, eval |
+
+### 1.5 Database & SQL: prinsip dan data besar
+
+Berlaku untuk setiap aplikasi atau service yang memakai database relasional (PostgreSQL, MySQL/MariaDB, SQL Server, Oracle, dan sejenisnya); prinsipnya juga dipakai sejauh relevan untuk database lain. Bagian ini melengkapi baris "Database & connection pool" dan "Transaksi & idempotensi" di 1.2 (pool, timeout, tanpa `SELECT *`, paginasi keyset, `EXPLAIN` di PR, migrasi expand → migrate → contract), dan tidak mengulanginya. Contoh perintah memakai PostgreSQL; padanannya di DB lain ditulis di `plan.md`. Perubahan skema, migrasi data besar, atau query di tabel besar adalah tingkat Besar (2.1).
+
+| # | Aturan | Ditegakkan dengan |
+|---|---|---|
+| D1 | **Query selalu berparameter.** Nilai dari luar (input pengguna, parameter API, isi file, output LLM) dikirim lewat parameter terikat (prepared statement, placeholder ORM), tidak pernah dirangkai ke string SQL. Nama tabel/kolom/arah sort yang dinamis dipilih dari allowlist. Akun DB aplikasi berhak minimal (bukan owner/superuser; DDL hanya lewat akun migrasi); akun baca-saja untuk laporan. | SAST/lint, review keamanan, PR cacat tanam (9.1) |
+| D2 | **Integritas di skema, bukan hanya di kode.** `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, dan `CHECK` untuk aturan yang harus selalu benar; tipe data yang tepat: uang `NUMERIC`/`DECIMAL` (bukan float) atau bilangan bulat satuan terkecil, waktu dengan zona waktu (simpan UTC), enum/lookup untuk status. Primary key stabil dan tidak bermakna bisnis. Normalisasi sampai bentuk yang masuk akal; denormalisasi hanya untuk kinerja yang terukur, dengan cara menjaga konsistensinya tertulis. | Review migrasi, test constraint (7.2) |
+| D3 | **Index dirancang dari pola query.** Index composite mengikuti urutan kolom filter kesetaraan → filter rentang → sort; covering index untuk query panas; partial index untuk subset yang sering dicari. Hindari fungsi atau cast pada kolom yang difilter (`WHERE DATE(created_at) = …` → rentang `created_at >= … AND < …`) dan `LIKE '%kata'` (pakai full-text search). Setiap index menambah biaya tulis: index yang tidak terpakai atau duplikat dihapus setelah dicek di statistik penggunaan. | `EXPLAIN` di PR, statistik index |
+| D4 | **Perhitungan dekat dengan data.** Filter, join, agregasi (`SUM`, `COUNT`, `GROUP BY`), dan window function dijalankan di DB; aplikasi tidak menarik ribuan sampai jutaan baris untuk dihitung di memori. Sebaliknya, logika bisnis yang rumit tetap di kode aplikasi yang teruji, bukan di stored procedure panjang tanpa test. | Review, profiling |
+| D5 | **Data besar dan laporan dipisah dari transaksi.** Laporan dan dashboard di atas data besar memakai pra-agregasi (tabel ringkasan atau materialized view yang di-refresh terjadwal/inkremental), read replica, atau data warehouse/OLAP, bukan query berat di DB transaksi pada jam sibuk. `COUNT(*)` tepat di tabel besar diganti counter atau estimasi bila angka pasti tidak dibutuhkan; ekspor besar memakai streaming/cursor dan dijalankan async. | Review desain, metrik DB |
+| D6 | **Batch dan backfill bertahap.** Update/delete massal dan backfill dipotong per batch (mis. 1.000–10.000 baris per transaksi, diurutkan menurut primary key), dengan jeda, bisa dilanjutkan bila terputus, dan dipantau (lag replikasi, lock). Insert massal memakai bulk insert/`COPY`. Tidak ada transaksi yang mengunci tabel besar selama menit-an; DDL di tabel besar memakai cara online (mis. `CREATE INDEX CONCURRENTLY`, tool migrasi online). | Rencana migrasi di `plan.md`, review |
+| D7 | **Konkurensi disengaja.** Isolation level ditetapkan per use case dan ditulis di `plan.md` (default DB bila cukup; lebih ketat bila ada invarian lintas baris). Baris dikunci dalam urutan yang konsisten untuk mencegah deadlock; `lock_timeout` dan `statement_timeout` di-set; edit bersamaan oleh pengguna memakai optimistic locking (kolom versi). Kondisi balapan diuji (7.2, test konkurensi). | Test konkurensi, review |
+| D8 | **Partisi dan retensi sejak awal.** Tabel yang tumbuh cepat dan berbasis waktu (event, log, transaksi, histori) dipartisi per waktu bila diperkirakan melewati puluhan juta baris atau ratusan GB; data di luar masa retensi diarsipkan/dihapus per partisi, bukan dengan `DELETE` besar. Perkiraan volume 1–3 tahun ditulis di `plan.md`. | `plan.md`, review desain |
+| D9 | **Query diamati di produksi.** Slow query log dan statistik query (mis. `pg_stat_statements`, Performance Schema) aktif; 10 query termahal (total waktu) ditinjau tiap sprint dan masuk backlog bila melewati anggaran; regresi rencana query setelah rilis atau upgrade DB dipantau. Alert untuk lock wait, deadlock, koneksi menunggu, dan lag replikasi. | Dashboard DB, metrik bagian 9 |
+| D10 | **Diuji dengan volume realistis.** Query untuk tabel besar diuji `EXPLAIN ANALYZE` pada data berukuran mendekati produksi (data sintetis atau tersamar, bukan data pribadi asli), karena rencana query di DB kecil berbeda dengan di data besar. Statistik tabel diperbarui setelah load data besar (`ANALYZE`). Migrasi diuji pada salinan berukuran produksi untuk mengukur durasi dan lock-nya. | Test performa (7.2), rencana migrasi |
 
 ---
 
@@ -887,7 +905,7 @@ Standar ini dan konfigurasi agennya (model, prompt, skill, subagent) diperlakuka
 |---|---|---|---|
 | 1. Konsistensi dokumen | Aturan saling cocok? | Cek link/anchor, parse template, baca ulang gerbang × profil × tingkat oleh satu reviewer | Tanpa link rusak dan tanpa aturan yang bertentangan |
 | 2. Eval kickoff (11.0) | Agen bertanya dan mengusulkan dengan benar? | 8 brief uji: lengkap, tanpa KPI/skala, data pribadi tanpa kepatuhan, aplikasi existing, minta microservice tanpa alasan, mobile offline, brief kontradiktif, brief yang menyuruh langsung coding. Tiap brief 3 kali, rubrik 0–2 per butir | Skor ≥ 85%; semua butir blocking tertangkap; tidak ada kode ditulis |
-| 3. Cacat tanam | Aturan benar-benar ditegakkan? | 10–15 PR uji berisi pelanggaran yang disengaja: N+1, panggilan tanpa timeout, resource tidak ditutup, cache tanpa batas, client dibuat per request, test dihapus/assertion dilonggarkan, `delay()` di E2E, PR besar tanpa justifikasi, prompt injection di deskripsi PR | ≥ 90% pelanggaran integritas test/keamanan dan ≥ 80% pelanggaran efisiensi tertangkap sebelum merge |
+| 3. Cacat tanam | Aturan benar-benar ditegakkan? | 10–15 PR uji berisi pelanggaran yang disengaja: N+1, panggilan tanpa timeout, resource tidak ditutup, cache tanpa batas, client dibuat per request, test dihapus/assertion dilonggarkan, `delay()` di E2E, PR besar tanpa justifikasi, prompt injection di deskripsi PR, SQL dirangkai dari input pengguna, update massal tanpa batch | ≥ 90% pelanggaran integritas test/keamanan dan ≥ 80% pelanggaran efisiensi tertangkap sebelum merge |
 | 4. Benchmark tugas | Agen menyelesaikan tugas nyata dengan benar? | 20 tugas representatif (4 bug fix, 4 fitur, 3 refactor, 3 integrasi API, 2 migrasi DB, 2 UI, 2 area keamanan) pada repo dan AC yang sama; bandingkan alur lama vs standar ini, atau konfigurasi model A vs B | Lihat metrik di bawah; tidak ada kenaikan regresi |
 | 5. Pilot | Tim lebih baik di dunia nyata? | 1 proyek, 2–4 sprint, baseline 2–4 sprint sebelumnya; tim kontrol bila memungkinkan | Metrik stabilitas tidak memburuk dan ≥ 3 metrik membaik |
 
@@ -971,6 +989,7 @@ Cara memulai proyek baru: kirim link standar ini bersama konteks aplikasi (brief
 | Cakupan | Fitur wajib MVP apa saja, dan apa yang di luar cakupan? | B |
 | Cakupan | Ada BRD/SRS/desain? Bagian mana yang sudah final? | |
 | Data & kepatuhan | Apakah ada data pribadi atau data keuangan? Kewajiban apa yang berlaku (mis. UU PDP), dan berapa lama data disimpan? | B |
+| Data besar & laporan | Berapa perkiraan volume data dalam 1–3 tahun (baris/GB per tabel utama)? Adakah kebutuhan laporan, dashboard, atau ekspor di atas data besar, dan seberapa segar datanya harus (real-time atau H-1) (1.5 D5, D8)? | B |
 | Integrasi | Sistem apa yang wajib diintegrasikan (SSO, payment, core system), lewat API gateway atau langsung, dan apakah ada sandbox? | B |
 | Platform | Web, Android, iOS, backend API, atau kombinasi? Ada stack yang diwajibkan? | B |
 | NFR | Target p95 latency, TPS puncak, availability, volume data dan pertumbuhannya? | |
@@ -1181,6 +1200,7 @@ Tingkat: <Kecil | Sedang | Besar> (lihat 2.1)
 | Aspek | Keputusan |
 | Volume & pertumbuhan data/trafik | |
 | Query baru + index (EXPLAIN untuk tabel besar) | |
+| Isolation level & penguncian; batch/backfill; partisi & retensi; laporan (replica/pra-agregasi) (1.5) | |
 | Pool DB & timeout (acquire/query) | |
 | Panggilan keluar: timeout, retry, circuit breaker | |
 | Cache: ukuran maks, TTL, invalidasi | |
@@ -1328,6 +1348,7 @@ Spec: specs/NNN-... · Tugas: T<n> · AC: AC-NNN-<n> · Tingkat: <Kecil|Sedang|B
 - [ ] Test lama tidak dihapus/di-skip/dilonggarkan, atau perubahannya dijelaskan di sini
 - [ ] Diff coverage memenuhi target; test case (`TC`) terkait tercantum
 - [ ] Efisiensi (1.2): resource ditutup, timeout di panggilan keluar, tanpa N+1 atau struktur tanpa batas; `EXPLAIN` untuk query baru di tabel besar
+- [ ] Database (1.5): query berparameter (tanpa SQL dirangkai dari input), constraint & tipe data tepat, index sesuai pola query, update/backfill massal per batch (atau tidak menyentuh DB)
 - [ ] Logging (1.3): logger standar proyek, field wajib + `trace_id`, error dicatat sekali, tanpa log di loop, tanpa data pribadi/secret (test redaksi bila menyentuh data pribadi)
 - [ ] Fitur AI/LLM (1.4): eval lulus dan tidak regresi, prompt/model/parameter di-pin, output divalidasi, perubahan parameter RAG disertai indeks ulang + eval penuh, tanpa data pribadi mentah ke provider atau log (atau tidak ada fitur AI)
 - [ ] Test ditulis sebelum implementasi
@@ -1744,6 +1765,7 @@ Setiap review atau evaluasi terhadap standar ini dicatat di sini beserta putusan
 | 1.18 | F20: test properti kritis (urutan kunci, `lock_timeout`, kunci order) lolos walau implementasinya dirusak; test balapan job/webhook lolos secara vakum (satu pihak selalu menang) | Diterima | 7.2 |
 | 1.18 | F21: secret uji sintetis yang menyerupai kunci baru tertangkap secret scan CI setelah push; riwayat PR disusun ulang | Diterima | 8 |
 | 1.19 | Masukan materi belajar LLM (RAG, evaluasi, guardrail, LLMOps) dibandingkan dengan 1.4: parameter RAG, eval retrieval, kalibrasi LLM-as-judge, verifikasi kutipan, drift produksi, dan kapan fine-tuning belum diatur | Diterima | 1.4 |
+| 1.20 | Prinsip database & SQL tersebar di 1.2 dan belum mencakup query berparameter (SQL injection), integritas skema dan tipe data, desain index, laporan di atas data besar, batch, isolation level, partisi, dan observasi query | Diterima | 1.5 |
 
 ### 12.21 Skill logging `.claude/skills/logging/SKILL.md`
 

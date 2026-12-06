@@ -1,4 +1,4 @@
-# Standar Inti — Pengembangan Aplikasi Berbasis AI Agent (v1.19)
+# Standar Inti — Pengembangan Aplikasi Berbasis AI Agent (v1.20)
 
 > Ringkasan **wajib** dari `STANDAR-PENGEMBANGAN-APLIKASI.md`. Dimuat agen dan developer setiap
 > sesi (dirujuk dari `CLAUDE.md`). Detail, alasan, dan template ada di dokumen lengkap: buka
@@ -113,6 +113,12 @@ Test (§7.2):
 - Log per panggilan: model, versi prompt, token, biaya, latency, `trace_id`; tanpa prompt/respons mentah. Timeout, retry 429/5xx terbatas, fallback.
 - RAG: embedding/chunk/top-k/reranker di-pin; ganti = indeks ulang + eval penuh; eval retrieval dan jawaban terpisah; kutipan dicek otomatis, tidak cocok → "tidak tahu".
 - LLM-as-judge dikalibrasi ke label manusia sebelum jadi gerbang; urutan teknik prompt → few-shot → RAG → fine-tune (fine-tune hanya dengan bukti eval).
+
+## 4c. Database & SQL (§1.5)
+
+- Query selalu berparameter, tanpa SQL dirangkai dari input; akun DB aplikasi berhak minimal. Integritas di skema (`NOT NULL`, `UNIQUE`, FK, `CHECK`); uang bukan float; waktu UTC dengan zona.
+- Index dari pola query (kesetaraan → rentang → sort), tanpa fungsi pada kolom yang difilter; hitung di DB, bukan menarik data ke aplikasi; laporan data besar lewat pra-agregasi/replica.
+- Update/backfill massal per batch, DDL online; isolation level ditulis di plan, urutan kunci konsisten, `lock_timeout`/`statement_timeout`; query tabel besar diuji pada volume realistis.
 
 ## 5. Branch, versi, rilis (§6.1)
 
