@@ -36,3 +36,4 @@ dengan pencatatan waktu, gerbang, dan friksi. Hasilnya menjadi masukan untuk log
 - Fitur 001 dan 002: v1.14 (salinan di repo saat itu).
 - Mulai fitur 003: v1.17 (memuat 19 friksi dari fitur 001–002; 12.20). Perbandingan 002 → 003 menunjukkan efek revisi.
 - Setelah fitur 003: v1.18 (F20 bukti uji mutasi dan cabang balapan; F21 secret uji berentropi rendah dan secret scan lokal). Fitur berikutnya diukur terhadap v1.18.
+- Fitur 004: v1.19 (disusun sesi lain atas persetujuan pengguna; memperkuat 1.4 Fitur AI: eval retrieval vs jawaban dan LLM-as-judge terkalibrasi (A2), parameter generasi & few-shot di-pin (A3), moderasi (A4), verifikasi kutipan (A5), eval ulang trafik produksi (A7), A11 RAG, A12 urutan prompt → few-shot → RAG → fine-tune). Disalin ke repo atas persetujuan PO yang ditanyakan langsung di sesi ini.
