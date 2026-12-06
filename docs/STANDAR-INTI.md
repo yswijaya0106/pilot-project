@@ -1,4 +1,4 @@
-# Standar Inti — Pengembangan Aplikasi Berbasis AI Agent (v1.20)
+# Standar Inti — Pengembangan Aplikasi Berbasis AI Agent (v1.20.1)
 
 > Ringkasan **wajib** dari `STANDAR-PENGEMBANGAN-APLIKASI.md`. Dimuat agen dan developer setiap
 > sesi (dirujuk dari `CLAUDE.md`). Detail, alasan, dan template ada di dokumen lengkap: buka
@@ -104,7 +104,7 @@ Test (§7.2):
 - **Service:** default monolit modular; stateless; limit container + runtime disetel; graceful shutdown;
   konsumen pesan idempoten + DLQ; ≤ 2 hop sinkron di jalur request.
 
-## 4b. Fitur AI/LLM di aplikasi (§1.4, bila memanggil LLM saat runtime)
+## 4b. Fitur AI/LLM di aplikasi (§1.4, bila memanggil LLM saat runtime; baseline)
 
 - Spec memuat kontrak fitur (output terstruktur, perilaku gagal) dan NFR: p95 latency, biaya per request, ambang eval.
 - Eval di repo (umum, batas, adversarial) dijalankan setiap prompt/model/retrieval/tool berubah; lulus ambang dan tidak regresi (G4).
@@ -114,7 +114,7 @@ Test (§7.2):
 - RAG: embedding/chunk/top-k/reranker di-pin; ganti = indeks ulang + eval penuh; eval retrieval dan jawaban terpisah; kutipan dicek otomatis, tidak cocok → "tidak tahu".
 - LLM-as-judge dikalibrasi ke label manusia sebelum jadi gerbang; urutan teknik prompt → few-shot → RAG → fine-tune (fine-tune hanya dengan bukti eval).
 
-## 4c. Database & SQL (§1.5)
+## 4c. Database & SQL (§1.5; baseline)
 
 - Query selalu berparameter, tanpa SQL dirangkai dari input; akun DB aplikasi berhak minimal. Integritas di skema (`NOT NULL`, `UNIQUE`, FK, `CHECK`); uang bukan float; waktu UTC dengan zona.
 - Index dari pola query (kesetaraan → rentang → sort), tanpa fungsi pada kolom yang difilter; hitung di DB, bukan menarik data ke aplikasi; laporan data besar lewat pra-agregasi/replica.
