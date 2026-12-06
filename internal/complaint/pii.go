@@ -13,8 +13,8 @@ type Customer struct {
 var (
 	emailRe = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	// Telepon Indonesia: +62 / 62 / 0 lalu 8xx, digit boleh dipisah spasi atau tanda hubung.
-	phoneRe     = regexp.MustCompile(`(?:\+62[ -]?|62|0)8(?:[ -]?\d){7,12}`)
-	phoneFullRe = regexp.MustCompile(`^(?:\+62[ -]?|62|0)8(?:[ -]?\d){7,12}$`)
+	phoneRe     = regexp.MustCompile(`(?:\+?62[ -]?|0)8(?:[ -]?\d){7,12}`)
+	phoneFullRe = regexp.MustCompile(`^(?:\+?62[ -]?|0)8(?:[ -]?\d){7,12}$`)
 	// Deret angka ≥ 12 digit (kartu, rekening), boleh dipisah spasi atau tanda hubung.
 	longDigitsRe = regexp.MustCompile(`\d(?:[ -]?\d){11,}`)
 )
