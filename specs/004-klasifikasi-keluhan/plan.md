@@ -33,7 +33,7 @@ Modul baru `internal/complaint` dengan tiga bagian:
   - Klaim: `UPDATE complaints SET lease_token = $1, lease_until = now() + 60 s, attempts = attempts + 1 WHERE id IN (SELECT id … WHERE status = 'RECEIVED' AND next_attempt_at <= now() AND (lease_until IS NULL OR lease_until < now()) ORDER BY created_at LIMIT 10 FOR UPDATE SKIP LOCKED) RETURNING …`, lalu commit. Kunci dilepas sebelum memanggil model.
   - Per keluhan: baca data pelanggan order → samarkan → panggil DeepSeek (timeout 20 s) → validasi → transaksi `UPDATE … WHERE id = $1 AND lease_token = $2` + riwayat.
   - Sewa yang hilang (diambil alih setelah kedaluwarsa) membuat hasil diabaikan dan dicatat.
-- **Gagal sementara** (429/5xx/timeout/keluaran kosong): `next_attempt_at = now() + 10 s × 2^(attempts−1)`. Setelah percobaan ke-3: `PERLU_TRIASE` (`PROVIDER_FAILED`). Hasil tidak valid atau tidak yakin langsung `PERLU_TRIASE` tanpa retry (perilaku model, bukan gangguan).
+- **Gagal sementara** (429/5xx/timeout/keluaran kosong): `next_attempt_at = now() + 10 s × 2^(attempts−1)` dan sewa **dilepas eksplisit** (`lease_token`, `lease_until` = NULL), sehingga klaim berikutnya mengikuti backoff, bukan menunggu sewa 60 s kedaluwarsa. Semua penulisan hasil bersyarat `lease_token` masih cocok. Setelah percobaan ke-3: `PERLU_TRIASE` (`PROVIDER_FAILED`). Hasil tidak valid atau tidak yakin langsung `PERLU_TRIASE` tanpa retry (perilaku model, bukan gangguan).
 
 ## Kontrak (link ke contracts/)
 `contracts/complaint.yaml` (OpenAPI 3.1): `POST /v1/orders/{id}/complaints`. Divalidasi otomatis oleh `specs/contracts_test.go`.
@@ -77,7 +77,7 @@ Modul baru `internal/complaint` dengan tiga bagian:
 | Set eval & ambang lulus | `internal/complaint/eval/cases.jsonl` ±40 kasus sintetis; akurasi ≥ 85%, kebocoran PII ringkasan 0, tidak valid ≤ 2%, salah-yakin ≤ 10%, injection 100% mengikuti isi; laporan ke ringkasan job |
 | Guardrail input/output, tool | Input: penyamaran deterministik; teks keluhan di blok data terpisah, penanda dinetralkan (pelajaran PR #27); tanpa tool. Output: hanya enum/angka/teks polos; ringkasan dicek pola PII + data pelanggan; tidak pernah HTML |
 | Data ke penyedia & retensi | Hanya teks keluhan tersamar + instruksi sistem. Tanpa ID order/keranjang, nama, kontak. DeepSeek (pihak ketiga), cache konteks otomatis di sisi penyedia (dihapus "beberapa jam–hari", dokumentasi DeepSeek); data pilot sintetis |
-| Biaya, caching, `max_tokens` | ≤ 1.500 token masuk / ≤ 300 keluar per keluhan; `max_tokens` 400; tanpa penalaran (`thinking` disabled); instruksi sistem stabil di depan agar kena cache konteks otomatis; token masuk/keluar/cache dicatat |
+| Biaya, caching, `max_tokens` | Rata-rata ≤ 1.500 token masuk / ≤ 300 keluar per keluhan (diukur di eval); `max_tokens` 400 sebagai batas keras per panggilan (ruang bila ringkasan + JSON lebih panjang, tetap terpotong aman → `length` = gagal sementara); tanpa penalaran (`thinking` disabled); instruksi sistem stabil di depan agar kena cache konteks otomatis; token masuk/keluar/cache dicatat |
 | Timeout, retry, fallback | 20 s; 429/5xx/timeout/kosong → retry antrean maks 3; fallback = triase manual (tanpa penyedia kedua, di luar cakupan) |
 
 <!-- Wajib untuk tingkat Besar -->
@@ -99,7 +99,7 @@ sequenceDiagram
     W->>DB: tx2: PERLU_TRIASE (alasan) WHERE id AND lease_token; riwayat
   else 429/5xx/timeout/konten kosong
     alt attempts < 3
-      W->>DB: tx2: next_attempt_at = now() + backoff; lease dilepas
+      W->>DB: tx2: next_attempt_at = now() + backoff; lease_token = NULL, lease_until = NULL
     else
       W->>DB: tx2: PERLU_TRIASE (PROVIDER_FAILED); riwayat
     end
