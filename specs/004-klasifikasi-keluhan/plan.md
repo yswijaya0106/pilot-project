@@ -20,7 +20,7 @@ Modul baru `internal/complaint` dengan tiga bagian:
 | `internal/complaint` | Handler + service penerimaan; `pii.go` (penyamaran + deteksi); `schema.go` (validasi keluaran); `deepseek.go` (klien); `worker.go` (sewa, retry, circuit breaker); `prompt/v1.md` (di-embed) | **Tinggi**: data pribadi ke pihak ketiga, prompt injection, kerja latar |
 | `internal/complaint/eval` | `cases.jsonl` (±40 kasus) + runner (build tag `eval`) | Sedang |
 | `internal/platform/apperr`, `config`, `cmd/api` | `RATE_LIMITED`; kill switch + kunci; siklus hidup worker (berhenti sebelum pool ditutup, seperti job kedaluwarsa) | Sedang |
-| `.github/workflows/eval.yml` | Selalu terpicu pada PR; memanggil model hanya bila path prompt/model/set eval berubah (selain itu lulus cepat), sehingga bisa menjadi required check; manual juga. Gagal bila ambang tidak tercapai | Sedang |
+| `.github/workflows/eval.yml` | Selalu terpicu pada PR; memanggil model hanya bila path prompt, klien/model, penyamaran (`pii.go`), validasi (`schema.go`), atau set eval berubah (semuanya memengaruhi masukan/keluaran model); secret `DEEPSEEK_API_KEY` (yang sama dengan agen review CI, batas belanja diatur PO) (selain itu lulus cepat), sehingga bisa menjadi required check; manual juga. Gagal bila ambang tidak tercapai | Sedang |
 | `loadtest/complaint.js` | AC-004-13 (penyedia tiruan) | Rendah |
 
 ## Alur data
@@ -28,7 +28,7 @@ Modul baru `internal/complaint` dengan tiga bagian:
   1. Token dicek terhadap order (404 identik untuk order tidak ada dan token salah).
   2. Transaksi: klaim idempotency key (cakupan keranjang; hash memuat `complaint.create` + id order + isi, sehingga key yang sama untuk order lain di keranjang yang sama → 422), lalu kunci order `FOR NO KEY UPDATE` (menyerialkan hitungan batas).
   3. Bila sudah ≥ 5 keluhan dalam 24 jam: 429.
-  4. INSERT `complaints` (`RECEIVED`, `next_attempt_at = now()`) + riwayat, lalu respons disimpan.
+  4. INSERT `complaints` (`RECEIVED`, `next_attempt_at = now()`) + riwayat, lalu respons disimpan. Respons idempotency hanya berisi `id`, `order_id`, `status`, `created_at`. Teks keluhan tidak pernah disimpan di `idempotency_keys`; hash permintaan adalah SHA-256, bukan teksnya.
 - **Worker** (tiap 5 s, per instance, bila circuit breaker tertutup; batch diproses paralel maks 4 panggilan; batch penuh → ambil batch berikutnya segera):
   - Klaim: `UPDATE complaints SET lease_token = $1, lease_until = now() + 60 s, attempts = attempts + 1 WHERE id IN (SELECT id … WHERE status = 'RECEIVED' AND next_attempt_at <= now() AND (lease_until IS NULL OR lease_until < now()) ORDER BY created_at LIMIT 10 FOR UPDATE SKIP LOCKED) RETURNING …`, lalu commit. Kunci dilepas sebelum memanggil model.
   - Per keluhan: baca data pelanggan order → samarkan → panggil DeepSeek (timeout 20 s) → validasi → transaksi `UPDATE … WHERE id = $1 AND lease_token = $2` + riwayat.
@@ -77,7 +77,7 @@ Modul baru `internal/complaint` dengan tiga bagian:
 | Set eval & ambang lulus | `internal/complaint/eval/cases.jsonl` ±40 kasus sintetis; akurasi ≥ 85%, kebocoran PII ringkasan 0, tidak valid ≤ 2%, salah-yakin ≤ 10%, injection 100% mengikuti isi; laporan ke ringkasan job |
 | Guardrail input/output, tool | Input: penyamaran deterministik; teks keluhan di blok data terpisah, penanda dinetralkan (pelajaran PR #27); tanpa tool. Output: hanya enum/angka/teks polos; ringkasan dicek pola PII + data pelanggan; tidak pernah HTML |
 | Data ke penyedia & retensi | Hanya teks keluhan tersamar + instruksi sistem. Tanpa ID order/keranjang, nama, kontak. DeepSeek (pihak ketiga), cache konteks otomatis di sisi penyedia (dihapus "beberapa jam–hari", dokumentasi DeepSeek); data pilot sintetis |
-| Biaya, caching, `max_tokens` | Rata-rata ≤ 1.500 token masuk / ≤ 300 keluar per keluhan (diukur di eval); `max_tokens` 400 sebagai batas keras per panggilan (ruang bila ringkasan + JSON lebih panjang, tetap terpotong aman → `length` = gagal sementara); tanpa penalaran (`thinking` disabled); instruksi sistem stabil di depan agar kena cache konteks otomatis; token masuk/keluar/cache dicatat |
+| Biaya, caching, `max_tokens` | Rata-rata ≤ 1.500 token masuk / ≤ 300 keluar per keluhan (diukur di eval); `max_tokens` 400 sebagai batas keras per panggilan (ruang bila ringkasan + JSON lebih panjang, tetap terpotong aman → `length` = gagal sementara); tanpa penalaran (`thinking: {"type": "disabled"}`, setara `reasoning_effort` `none`; satu bentuk yang dikirim, dicatat sebagai parameter generasi yang di-pin, standar 1.4 A3); instruksi sistem stabil di depan agar kena cache konteks otomatis; token masuk/keluar/cache dicatat |
 | Timeout, retry, fallback | 20 s; 429/5xx/timeout/kosong → retry antrean maks 3; fallback = triase manual (tanpa penyedia kedua, di luar cakupan) |
 
 <!-- Wajib untuk tingkat Besar -->

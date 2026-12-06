@@ -78,7 +78,7 @@ Keputusan PO sebelum spec (2026-12-06, di sesi):
 
 ## Non-functional requirements
 - Latency: `POST` keluhan p95 ≤ 200 ms (tanpa memanggil model; diuji 20/detik). Klasifikasi selesai p95 ≤ 30 detik sejak dikirim **saat penyedia sehat** (tanpa retry; diuji 2/detik). Saat penyedia gagal: setiap keluhan mencapai status akhir ≤ 2 menit sejak dikirim (timeout 20 s + backoff 10/20 s, 3 percobaan).
-- Biaya per keluhan rata-rata ≤ 1.500 token masuk dan ≤ 300 token keluar (diukur di eval). Model `deepseek-flash`, mode tanpa penalaran (`reasoning_effort` `none`), `max_tokens` 400 sebagai batas keras per panggilan.
+- Biaya per keluhan rata-rata ≤ 1.500 token masuk dan ≤ 300 token keluar (diukur di eval). Model `deepseek-flash`, mode tanpa penalaran (`thinking: {"type": "disabled"}`, setara `reasoning_effort` `none` menurut dokumentasi DeepSeek), `max_tokens` 400 sebagai batas keras per panggilan.
 - Kualitas: ambang di AC-004-10, ditegakkan oleh eval.
 - Ketahanan:
   - Timeout panggilan 20 s, maksimal 3 percobaan per keluhan per putaran.
