@@ -83,6 +83,18 @@ func (e env) checkout(c cartRef, key, payload string) *httptest.ResponseRecorder
 	return e.do(http.MethodPost, "/v1/carts/"+c.ID+"/checkout", c.Token, key, payload)
 }
 
+// checkoutRetrying mengulang checkout dengan key yang sama selama respons 503 (maks 3 retry), seperti klien yang
+// mengikuti kontrak "503 aman diulang dengan key yang sama". Status lain dikembalikan apa adanya.
+func (e env) checkoutRetrying(c cartRef, key, payload string) (*httptest.ResponseRecorder, int) {
+	rec := e.checkout(c, key, payload)
+	n := 0
+	for ; rec.Code == http.StatusServiceUnavailable && n < 3; n++ {
+		time.Sleep(time.Duration(50*(n+1)) * time.Millisecond)
+		rec = e.checkout(c, key, payload)
+	}
+	return rec, n
+}
+
 func (e env) reserved(t *testing.T, pid string) int {
 	t.Helper()
 	var n int
@@ -298,21 +310,32 @@ func TestTC002_17_OverlappingProductsNoDeadlock(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	results := make([]*httptest.ResponseRecorder, len(carts))
+	retries := make([]int, len(carts))
 	start := make(chan struct{})
 	for i, c := range carts {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			<-start
-			results[i] = e.checkout(c, fmt.Sprintf("overlap-%04d", i), body)
+			results[i], retries[i] = e.checkoutRetrying(c, fmt.Sprintf("overlap-%04d", i), body)
 		}()
 	}
 	close(start)
 	wg.Wait()
+	total := 0
 	for i, r := range results {
+		total += retries[i]
 		if r.Code != http.StatusCreated {
-			t.Fatalf("checkout %d: %d %s", i, r.Code, r.Body.String())
+			t.Fatalf("checkout %d: %d %s (setelah %d retry)", i, r.Code, r.Body.String(), retries[i])
 		}
+	}
+	// 503 (lock_timeout 500 ms) di runner lambat boleh dipulihkan dengan key yang sama, seperti klien sungguhan
+	// (keputusan PO 2026-12-06). Deadlock juga tampil sebagai 503 karena lock_timeout < deadlock_timeout, jadi
+	// properti tanpa deadlock dijaga test deterministik stock.TestLockOrderedLocksInProductIDOrder; di sini
+	// deadlock sistematis tetap ketahuan lewat batas retry (urutan kunci terbalik → hampir setiap checkout 503).
+	t.Logf("retry 503: %d dari %d checkout", total, len(carts))
+	if total > len(carts)/2 {
+		t.Fatalf("retry 503 = %d dari %d: terlalu banyak, curigai urutan kunci (deadlock)", total, len(carts))
 	}
 	if e.reserved(t, d) != 40 || e.reserved(t, f) != 40 {
 		t.Fatalf("reserved D=%d E=%d, want 40", e.reserved(t, d), e.reserved(t, f))

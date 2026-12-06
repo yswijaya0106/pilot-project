@@ -71,3 +71,4 @@ Tidak ada. Empat default berikut dikonfirmasi PO saat G1:
 |---|---|---|---|
 | 2026-12-04 | Draf awal | — | — |
 | 2026-12-04 | G1 disetujui PO dengan 4 default (tamu + token, retensi 2 tahun, batas 1..10/20 produk, 15 menit) | — | PO, 2026-12-04 11:19 WIB (dijawab langsung di sesi) |
+| 2026-12-06 | Tafsir "tanpa 5xx" pada uji konkurensi (TC-002-17): 503 `UNAVAILABLE` (lock_timeout 500 ms) adalah respons yang aman diulang sesuai kontrak; test mengulang dengan key/event yang sama (maks 3×) dan hasil akhir harus sukses, status 5xx lain tetap gagal. Properti tanpa deadlock dijaga `stock.TestLockOrderedLocksInProductIDOrder`; batas retry menangkap deadlock sistematis | Test TC-002-17 | PO, 2026-12-06 16:15 WIB (di sesi) |
