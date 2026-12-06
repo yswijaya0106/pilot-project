@@ -79,7 +79,7 @@ Layanan backend pemesanan untuk toko daring kecil: pelanggan melihat katalog, ch
 | # | Pertanyaan | Default yang dipakai | Penjawab | Tenggat |
 |---|---|---|---|---|
 | Q1 | Konfirmasi asumsi S3–S6 | Seperti tabel A | PO | Sebelum G1 fitur 001 |
-| Q2 | Penyedia LLM untuk fitur 004 dan kebijakan data | Claude API, teks keluhan disamarkan sebelum dikirim | PO | Sebelum spec 004 |
+| Q2 | Penyedia LLM untuk fitur 004 dan kebijakan data | **Dijawab 2026-12-06 (PO, di sesi): DeepSeek**, teks keluhan disamarkan sebelum dikirim (default awal: Claude API) | PO | Sebelum spec 004 |
 | Q3 | Autentikasi admin (BR-5) | Ditunda ke fitur 005; 001 hanya endpoint baca publik | PO | Sebelum spec 005 |
 
 ## H. Langkah berikutnya
