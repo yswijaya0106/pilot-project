@@ -170,7 +170,7 @@ var testDeepSeekKey = strings.Repeat("k", 40)
 func TestTC003_26_RunFailsWithoutWebhookSecret(t *testing.T) {
 	for name, secret := range map[string]string{"kosong": "", "pendek": strings.Repeat("p", 31)} {
 		getenv := func(k string) string {
-			return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "DATABASE_URL": "postgres://u@127.0.0.1:1/x", "FAKEPAY_WEBHOOK_SECRET": secret}[k]
+			return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "DATABASE_URL": "postgres://u@127.0.0.1:1/x", "FAKEPAY_WEBHOOK_SECRET": secret, "DEEPSEEK_API_KEY": testDeepSeekKey}[k]
 		}
 		err := run(context.Background(), getenv, io.Discard, nil)
 		if err == nil || !strings.Contains(err.Error(), "FAKEPAY_WEBHOOK_SECRET") || (secret != "" && strings.Contains(err.Error(), secret)) {

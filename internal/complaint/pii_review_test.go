@@ -112,3 +112,33 @@ func stripMarks(s string) string {
 	}
 	return s
 }
+
+// Review agen CI PR #31: rentang keyakinan dicek sebelum dibulatkan; NIK harus berstruktur NIK (rekening 16 digit
+// tetap); huruf/strip menempel simetris; telepon rumah orang lain disamarkan.
+func TestReviewCI_ConfidenceRangeBeforeRounding(t *testing.T) {
+	for _, c := range []string{"1.004", "-0.004"} {
+		if _, err := ParseOutput(out("LAINNYA", "NORMAL", c, "ringkas")); !errors.Is(err, ErrInvalidOutput) {
+			t.Errorf("keyakinan %s diterima", c)
+		}
+	}
+}
+
+func TestReviewCI_NIKStructure(t *testing.T) {
+	if got := MaskStored("NIK 3174015505900001 ya"); strings.Contains(got, "3174") { // DKI, tgl 15 (+40 perempuan), Mei
+		t.Errorf("NIK berstruktur tidak disamarkan: %s", got)
+	}
+	if got := MaskStored("rek 9988776655443322 ya"); !strings.Contains(got, "9988776655443322") { // provinsi 99 tidak ada
+		t.Errorf("rekening 16 digit ikut disamarkan: %s", got)
+	}
+	if got := MaskStored("4111111111111111-ABC"); !strings.Contains(got, "4111111111111111") {
+		t.Errorf("deret yang menempel strip+huruf di kanan ikut disamarkan: %s", got)
+	}
+}
+
+func TestReviewCI_LandlineOthers(t *testing.T) {
+	for _, v := range []string{"021 5550 0099", "(022) 7654321", "+62 21 5550099"} {
+		if got := MaskForModel("telp "+v, cust); strings.ContainsAny(stripMarks(got), "0123456789") {
+			t.Errorf("telepon rumah %q lolos: %s", v, got)
+		}
+	}
+}
