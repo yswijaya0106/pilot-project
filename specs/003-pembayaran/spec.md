@@ -71,3 +71,4 @@ Tidak ada. Dikonfirmasi PO saat G1 (ditanyakan langsung di sesi):
 |---|---|---|---|
 | 2026-12-04 | Draf awal | — | — |
 | 2026-12-04 | G1 disetujui: bayar telat → `PAID_LATE` + refund manual; 3 default webhook; job 30 s, catatan webhook 1 tahun, idempotency 24 jam | — | PO, 2026-12-04 14:53 WIB (di sesi) |
+| 2026-12-06 | Tafsir "tanpa 5xx" pada uji konkurensi (AC-003-11 / TC-003-18): 503 `UNAVAILABLE` (lock_timeout 500 ms) adalah respons yang aman diulang sesuai kontrak; test mengulang dengan key/event yang sama (maks 3×) dan hasil akhir harus sukses, status 5xx lain tetap gagal. Properti tanpa deadlock dijaga `stock.TestLockOrderedLocksInProductIDOrder`; batas retry menangkap deadlock sistematis | Test TC-003-18 | PO, 2026-12-06 16:15 WIB (di sesi) |

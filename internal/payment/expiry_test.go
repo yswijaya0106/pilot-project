@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -177,9 +179,11 @@ func raceRound(t *testing.T, round int) (paid, late int) {
 	ctx := context.Background()
 	held := e.holdOrders(t, orders[:25])
 	var wg sync.WaitGroup
+	var retries atomic.Int32
 	webhook := func(i int, o seeded) {
 		defer wg.Done()
-		rec := e.send(t, event{EventID: o.Ref + "-evt", ProviderRef: o.Ref, Status: "PAID", Amount: 1000, Currency: "IDR"})
+		rec, n := e.sendRetrying(t, event{EventID: o.Ref + "-evt", ProviderRef: o.Ref, Status: "PAID", Amount: 1000, Currency: "IDR"})
+		retries.Add(int32(n))
 		if rec.Code != http.StatusOK {
 			t.Errorf("putaran %d webhook %d: %d %s", round, i, rec.Code, rec.Body.String())
 		}
@@ -208,6 +212,7 @@ func raceRound(t *testing.T, round int) (paid, late int) {
 	if _, err := e.svc.ExpireOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	checkRetries(t, round, int(retries.Load()))
 	paid, late = e.checkRaceOutcome(t, round, onHand0, reserved0, pid, pidB)
 	return paid, late
 }
@@ -512,5 +517,30 @@ func TestTC003_22_ExpiryPerformance(t *testing.T) {
 	t.Logf("1.000 order kedaluwarsa dalam %v", elapsed)
 	if n := e.count(t, "SELECT count(*) FROM orders WHERE status = 'EXPIRED'"); n != 1000 {
 		t.Fatalf("EXPIRED = %d", n)
+	}
+}
+
+// sendRetrying mengirim ulang webhook dengan event yang sama selama respons 503 (maks 3 retry), seperti penyedia
+// sungguhan: 503 (kunci sibuk > lock_timeout di runner lambat) aman diulang (keputusan PO 2026-12-06).
+func (e env) sendRetrying(t *testing.T, ev event) (*httptest.ResponseRecorder, int) {
+	t.Helper()
+	rec := e.send(t, ev)
+	n := 0
+	for ; rec.Code == http.StatusServiceUnavailable && n < 3; n++ {
+		time.Sleep(time.Duration(50*(n+1)) * time.Millisecond)
+		rec = e.send(t, ev)
+	}
+	return rec, n
+}
+
+// checkRetries: deadlock juga tampil sebagai 503 (lock_timeout < deadlock_timeout), dan properti tanpa deadlock
+// dijaga stock.TestLockOrderedLocksInProductIDOrder. Di sini deadlock sistematis tetap ketahuan lewat batas retry.
+func checkRetries(t *testing.T, round, retries int) {
+	t.Helper()
+	if retries > 0 {
+		t.Logf("putaran %d: %d retry 503", round, retries)
+	}
+	if retries > 25 {
+		t.Fatalf("putaran %d: %d retry 503 dari 50 webhook, curigai urutan kunci", round, retries)
 	}
 }
