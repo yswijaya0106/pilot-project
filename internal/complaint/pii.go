@@ -19,6 +19,8 @@ var (
 	// Telepon seluler Indonesia: +62 / 62 / 0, lalu 8xx; digit boleh dipisah (review security T1, P1).
 	phoneRe     = regexp.MustCompile(`(?:\+?62|0)` + sep + `\(?8(?:` + sep + `\d){7,12}`)
 	phoneFullRe = regexp.MustCompile(`^\(?(?:\+?62|0)` + sep + `\(?8(?:` + sep + `\d){7,12}$`)
+	// Telepon rumah: kode area 0[2-7]x (atau +62/62 tanpa 0), lalu 6–8 digit (review agen CI PR #31).
+	landlineRe = regexp.MustCompile(`\(?(?:\+?62` + sep + `|0)[2-7]\d{0,2}\)?(?:` + sep + `\d){6,8}`)
 	// Deret angka ≥ 12 digit dengan pemisah.
 	longDigitsRe = regexp.MustCompile(`\d(?:` + sep + `\d){11,}`)
 	nonDigit     = regexp.MustCompile(`\D`)
@@ -65,7 +67,7 @@ func MaskStored(text string) string {
 			return false
 		}
 		d := nonDigit.ReplaceAllString(m, "")
-		return (len(d) >= 13 && len(d) <= 19 && luhn(d)) || len(d) == 16
+		return (len(d) >= 13 && len(d) <= 19 && luhn(d)) || nik(d)
 	}, "[ANGKA]", true)
 }
 
@@ -87,13 +89,14 @@ func MaskForModel(text string, c Customer) string {
 		}
 	}
 	out = phoneRe.ReplaceAllString(out, "[TELEPON]")
+	out = landlineRe.ReplaceAllString(out, "[TELEPON]")
 	return longDigitsRe.ReplaceAllString(out, "[ANGKA]")
 }
 
 // ContainsPII melaporkan pola data pribadi atau data pelanggan order di teks (validasi ringkasan, REQ-004-3).
 func ContainsPII(text string, c Customer) bool {
 	text = normalize(text)
-	if emailRe.MatchString(text) || phoneRe.MatchString(text) || longDigitsRe.MatchString(text) {
+	if emailRe.MatchString(text) || phoneRe.MatchString(text) || landlineRe.MatchString(text) || longDigitsRe.MatchString(text) {
 		return true
 	}
 	for _, m := range customerMatchers(c) {
@@ -221,8 +224,23 @@ func adjacentLetter(s string, i, dir int) bool {
 		return false
 	}
 	r := []rune(s[i:])
-	return unicode.IsLetter(r[0])
+	return unicode.IsLetter(r[0]) || r[0] == '-' // simetris dengan sisi kiri (review agen CI PR #31)
 }
+
+// nik: 16 digit berstruktur NIK — kode provinsi 11–94, tanggal lahir 01–31 (perempuan +40), bulan 01–12. Rekening
+// 16 digit yang tidak berstruktur NIK tetap tersimpan (review agen CI PR #31).
+func nik(d string) bool {
+	if len(d) != 16 {
+		return false
+	}
+	prov, day, month := atoi2(d[0:2]), atoi2(d[6:8]), atoi2(d[8:10])
+	if day > 40 {
+		day -= 40
+	}
+	return prov >= 11 && prov <= 94 && day >= 1 && day <= 31 && month >= 1 && month <= 12
+}
+
+func atoi2(s string) int { return int(s[0]-'0')*10 + int(s[1]-'0') }
 
 // luhn: checksum nomor kartu pembayaran.
 func luhn(d string) bool {

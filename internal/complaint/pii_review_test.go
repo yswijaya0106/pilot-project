@@ -40,7 +40,7 @@ func TestReviewP1_Separators(t *testing.T) {
 // Keputusan PO: saat SIMPAN hanya nomor kartu (Luhn 13–19 digit) dan NIK (16 digit) yang disamarkan; resi yang
 // menempel huruf dan bagian UUID tetap utuh. Saat KIRIM semua deret ≥ 12 digit disamarkan.
 func TestReviewS1_StoredOnlyCardsAndNIK(t *testing.T) {
-	for _, v := range []string{"4111.1111.1111.1111", "4111  1111  1111  1111", "3174/0123/4567/8901", "5500 0000 0000 0004"} {
+	for _, v := range []string{"4111.1111.1111.1111", "4111  1111  1111  1111", "3174/0145/0590/0001", "5500 0000 0000 0004"} {
 		if got := MaskStored("kartu " + v + " ya"); strings.ContainsAny(stripMarks(got), "0123456789") {
 			t.Errorf("simpan: %q lolos: %q", v, got)
 		}

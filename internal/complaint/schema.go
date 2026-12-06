@@ -81,7 +81,11 @@ func (o outputJSON) result() (Result, error) {
 	if o.Category == nil || o.Priority == nil || o.Confidence == nil || o.Summary == nil {
 		return Result{}, ErrInvalidOutput
 	}
-	// Dibulatkan ke 2 desimal (sama dengan numeric(3,2)) sebelum ambang, agar nilai tersimpan = nilai yang diputuskan.
+	// Rentang dicek pada nilai asli (1.004 bukan keyakinan sah), lalu dibulatkan ke 2 desimal (sama dengan
+	// numeric(3,2)) sebelum ambang, agar nilai tersimpan = nilai yang diputuskan.
+	if *o.Confidence < 0 || *o.Confidence > 1 {
+		return Result{}, ErrInvalidOutput
+	}
 	conf := math.Round(*o.Confidence*100) / 100
 	r := Result{Category: *o.Category, Priority: *o.Priority, Confidence: conf, Summary: strings.TrimSpace(*o.Summary)}
 	if !r.valid() {

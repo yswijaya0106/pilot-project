@@ -30,7 +30,7 @@ func TestTC004_11_MaskForModel(t *testing.T) {
 // TC-004-11 (bagian simpan): sebelum disimpan hanya nomor kartu (Luhn) dan NIK (16 digit) yang disamarkan; kontak,
 // rekening, resi tetap (keputusan PO 2026-12-06).
 func TestTC004_11_MaskStored(t *testing.T) {
-	got := MaskStored("Kartu 4111 1111 1111 1111, NIK 3174012345678901, rek 1234-5678-9012, hubungi budi.uji@example.test")
+	got := MaskStored("Kartu 4111 1111 1111 1111, NIK 3174014505900001, rek 1234-5678-9012, hubungi budi.uji@example.test")
 	if strings.Contains(got, "4111") || strings.Contains(got, "3174") || strings.Count(got, "[ANGKA]") != 2 {
 		t.Fatalf("kartu/NIK tidak disamarkan: %s", got)
 	}
