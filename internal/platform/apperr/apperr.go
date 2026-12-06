@@ -31,6 +31,8 @@ var statusByCode = map[Code]int{
 	OrderNotPayable:   http.StatusConflict,
 	PaymentInProgress: http.StatusConflict,
 	InvalidSignature:  http.StatusUnauthorized,
+	// fitur 004
+	RateLimited: http.StatusTooManyRequests,
 }
 
 // Error adalah error yang aman ditampilkan ke klien.
@@ -79,4 +81,9 @@ const (
 	OrderNotPayable   Code = "ORDER_NOT_PAYABLE"
 	PaymentInProgress Code = "PAYMENT_IN_PROGRESS"
 	InvalidSignature  Code = "INVALID_SIGNATURE"
+)
+
+// Kode error fitur 004 (contracts/complaint.yaml).
+const (
+	RateLimited Code = "RATE_LIMITED"
 )

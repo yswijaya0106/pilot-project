@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -20,6 +21,12 @@ type Config struct {
 	WebhookSecret   string // FAKEPAY_WEBHOOK_SECRET; tidak pernah dicetak (lihat String, LogValue)
 	// ExpiryJobEnabled: kill switch job kedaluwarsa (EXPIRY_JOB_ENABLED, default true; ADR 0003).
 	ExpiryJobEnabled bool
+	// ComplaintClassifierEnabled: kill switch klasifikasi keluhan (COMPLAINT_CLASSIFIER_ENABLED, default true; ADR 0004).
+	ComplaintClassifierEnabled bool
+	// DeepSeekAPIKey: wajib bila klasifikasi aktif (TC-004-25); tidak pernah dicetak.
+	DeepSeekAPIKey string
+	// DeepSeekAPIURL: override penyedia (penyedia tiruan); hanya diterima di APP_ENV dev/test.
+	DeepSeekAPIURL string
 }
 
 var (
@@ -68,7 +75,38 @@ func Load(getenv func(string) string) (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("EXPIRY_JOB_ENABLED harus true atau false")
 	}
+	if err := parseClassifier(getenv, &cfg); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
+}
+
+const minDeepSeekKey = 20
+
+// parseClassifier: kill switch, kunci wajib bila aktif (pesan tanpa nilai kunci), override URL hanya dev/test agar
+// kunci tidak bisa dikirim ke host lain lewat konfigurasi produksi (plan 004).
+func parseClassifier(getenv func(string) string, cfg *Config) error {
+	switch getenv("COMPLAINT_CLASSIFIER_ENABLED") {
+	case "", "true":
+		cfg.ComplaintClassifierEnabled = true
+	case "false":
+	default:
+		return fmt.Errorf("COMPLAINT_CLASSIFIER_ENABLED harus true atau false")
+	}
+	cfg.DeepSeekAPIKey = getenv("DEEPSEEK_API_KEY")
+	if cfg.ComplaintClassifierEnabled && len(cfg.DeepSeekAPIKey) < minDeepSeekKey {
+		return fmt.Errorf("DEEPSEEK_API_KEY wajib diisi bila COMPLAINT_CLASSIFIER_ENABLED aktif (panjang sekarang %d)", len(cfg.DeepSeekAPIKey))
+	}
+	if u := getenv("DEEPSEEK_API_URL"); u != "" {
+		if cfg.Env != "dev" && cfg.Env != "test" {
+			return fmt.Errorf("DEEPSEEK_API_URL hanya boleh diisi di APP_ENV dev/test (sekarang %s)", cfg.Env)
+		}
+		if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+			return fmt.Errorf("DEEPSEEK_API_URL harus URL http(s)")
+		}
+		cfg.DeepSeekAPIURL = u
+	}
+	return nil
 }
 
 func orDefault(v, def string) string {
@@ -127,6 +165,9 @@ func (c Config) LogValue() slog.Value {
 		slog.Int("db_max_conns", int(c.DBMaxConns)),
 		slog.String("webhook_secret", redact(c.WebhookSecret)),
 		slog.Bool("expiry_job_enabled", c.ExpiryJobEnabled),
+		slog.Bool("complaint_classifier_enabled", c.ComplaintClassifierEnabled),
+		slog.String("deepseek_api_key", redact(c.DeepSeekAPIKey)),
+		slog.String("deepseek_api_url", c.DeepSeekAPIURL),
 	)
 }
 

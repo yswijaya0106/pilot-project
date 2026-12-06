@@ -154,14 +154,24 @@ func TestTC004_25_ClassifierConfig(t *testing.T) {
 	if err != nil || cfg.DeepSeekAPIURL != "http://127.0.0.1:9/chat" {
 		t.Fatalf("override URL di test: %q, %v", cfg.DeepSeekAPIURL, err)
 	}
-	for _, e := range []string{"staging", "production"} {
-		if _, err := Load(env(map[string]string{"APP_ENV": e, "DEEPSEEK_API_URL": "https://evil.example.test/chat"})); err == nil {
-			t.Errorf("override URL diterima di %s", e)
-		}
-	}
+	checkURLOverrideRejected(t)
+	checkKeyNeverPrinted(t, cfg)
+}
+
+func checkKeyNeverPrinted(t *testing.T, cfg Config) {
+	t.Helper()
 	var buf bytes.Buffer
 	slog.New(slog.NewJSONHandler(&buf, nil)).Info("start", "config", cfg)
 	if strings.Contains(buf.String(), validDeepSeekKey) || strings.Contains(fmt.Sprint(cfg), validDeepSeekKey) {
 		t.Fatalf("kunci DeepSeek tercetak: %s", buf.String())
+	}
+}
+
+func checkURLOverrideRejected(t *testing.T) {
+	t.Helper()
+	for _, e := range []string{"staging", "production"} {
+		if _, err := Load(env(map[string]string{"APP_ENV": e, "DEEPSEEK_API_URL": "https://evil.example.test/chat"})); err == nil {
+			t.Errorf("override URL diterima di %s", e)
+		}
 	}
 }
