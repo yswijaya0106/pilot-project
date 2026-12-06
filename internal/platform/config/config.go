@@ -4,7 +4,10 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -20,6 +23,12 @@ type Config struct {
 	WebhookSecret   string // FAKEPAY_WEBHOOK_SECRET; tidak pernah dicetak (lihat String, LogValue)
 	// ExpiryJobEnabled: kill switch job kedaluwarsa (EXPIRY_JOB_ENABLED, default true; ADR 0003).
 	ExpiryJobEnabled bool
+	// ComplaintClassifierEnabled: kill switch klasifikasi keluhan (COMPLAINT_CLASSIFIER_ENABLED, default true; ADR 0004).
+	ComplaintClassifierEnabled bool
+	// DeepSeekAPIKey: wajib bila klasifikasi aktif (TC-004-25); tidak pernah dicetak.
+	DeepSeekAPIKey string
+	// DeepSeekAPIURL: override penyedia (penyedia tiruan); hanya diterima di APP_ENV dev/test.
+	DeepSeekAPIURL string
 }
 
 var (
@@ -68,7 +77,60 @@ func Load(getenv func(string) string) (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("EXPIRY_JOB_ENABLED harus true atau false")
 	}
+	if err := parseClassifier(getenv, &cfg); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
+}
+
+const minDeepSeekKey = 20
+
+// parseClassifier: kill switch, kunci wajib bila aktif (pesan tanpa nilai kunci), override URL hanya dev/test agar
+// kunci tidak bisa dikirim ke host lain lewat konfigurasi produksi (plan 004).
+func parseClassifier(getenv func(string) string, cfg *Config) error {
+	switch getenv("COMPLAINT_CLASSIFIER_ENABLED") {
+	case "", "true":
+		cfg.ComplaintClassifierEnabled = true
+	case "false":
+	default:
+		return fmt.Errorf("COMPLAINT_CLASSIFIER_ENABLED harus true atau false")
+	}
+	cfg.DeepSeekAPIKey = strings.TrimSpace(getenv("DEEPSEEK_API_KEY")) // newline dari file secret merusak header
+	if cfg.ComplaintClassifierEnabled && len(cfg.DeepSeekAPIKey) < minDeepSeekKey {
+		return fmt.Errorf("DEEPSEEK_API_KEY wajib diisi bila COMPLAINT_CLASSIFIER_ENABLED aktif (panjang sekarang %d)", len(cfg.DeepSeekAPIKey))
+	}
+	if u := getenv("DEEPSEEK_API_URL"); u != "" {
+		if err := validOverrideURL(u, cfg.Env); err != nil {
+			return err
+		}
+		cfg.DeepSeekAPIURL = u
+	}
+	return nil
+}
+
+// validOverrideURL: penyedia tiruan hanya di APP_ENV dev/test DAN host loopback, tanpa userinfo, skema http(s).
+// Tidak bergantung pada default APP_ENV=dev: produksi yang lupa mengisi APP_ENV tetap tidak bisa mengirim kunci ke
+// host lain (review security T1, P5).
+func validOverrideURL(raw, env string) error {
+	if env != "dev" && env != "test" {
+		return fmt.Errorf("DEEPSEEK_API_URL hanya boleh diisi di APP_ENV dev/test (sekarang %s)", env)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Host == "" {
+		return fmt.Errorf("DEEPSEEK_API_URL harus URL http(s) tanpa userinfo")
+	}
+	if !loopback(u.Hostname()) {
+		return fmt.Errorf("DEEPSEEK_API_URL hanya boleh menunjuk host loopback (penyedia tiruan)")
+	}
+	return nil
+}
+
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func orDefault(v, def string) string {
@@ -127,6 +189,9 @@ func (c Config) LogValue() slog.Value {
 		slog.Int("db_max_conns", int(c.DBMaxConns)),
 		slog.String("webhook_secret", redact(c.WebhookSecret)),
 		slog.Bool("expiry_job_enabled", c.ExpiryJobEnabled),
+		slog.Bool("complaint_classifier_enabled", c.ComplaintClassifierEnabled),
+		slog.String("deepseek_api_key", redact(c.DeepSeekAPIKey)),
+		slog.String("deepseek_api_url", c.DeepSeekAPIURL),
 	)
 }
 
