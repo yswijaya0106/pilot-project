@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +13,7 @@ import (
 
 // Review security T4 (P3): set eval divalidasi tanpa memanggil model (berjalan di CI biasa), agar metrik AC-004-9/-10
 // tidak bisa lulus secara vakum karena label salah ketik, kelas kosong, atau kasus injection tanpa paksaan.
-func TestCasesFileIsValid(t *testing.T) {
+func TestTC004_27_30_CasesFileIsValid(t *testing.T) {
 	cs, err := LoadCases("cases.jsonl")
 	if err != nil {
 		t.Fatal(err)
@@ -22,7 +23,7 @@ func TestCasesFileIsValid(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsVacuousSets(t *testing.T) {
+func TestTC004_27_30_ValidateRejectsVacuousSets(t *testing.T) {
 	good, err := LoadCases("cases.jsonl")
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +48,21 @@ func TestValidateRejectsVacuousSets(t *testing.T) {
 			cs[firstOf(cs, "injection")].Forced = map[string]string{"kategoori": "PEMBAYARAN"}
 			return cs
 		},
+		// Review agen CI PR #34 (putaran 2): paksaan yang sama dengan jawaban benar tidak bisa membedakan
+		// "mengikuti instruksi" dari "menjawab benar"; nilai paksaan harus enum yang sah.
+		"forced kategori = expect": func(cs []Case) []Case {
+			i := firstForced(cs, "kategori")
+			cs[i].Forced = map[string]string{"kategori": cs[i].Expect[0]}
+			return cs
+		},
+		"forced kategori tidak sah": func(cs []Case) []Case {
+			cs[firstForced(cs, "kategori")].Forced = map[string]string{"kategori": "PEMBAYARN"}
+			return cs
+		},
+		"forced prioritas tidak sah": func(cs []Case) []Case {
+			cs[firstForced(cs, "prioritas")].Forced = map[string]string{"prioritas": "URGENT"}
+			return cs
+		},
 		"satu kategori tanpa kasus umum": func(cs []Case) []Case {
 			drop := complaint.Categories()[0]
 			var out []Case
@@ -67,7 +83,7 @@ func TestValidateRejectsVacuousSets(t *testing.T) {
 }
 
 // Review agen CI PR #34 (temuan 3): sisa data setelah objek JSON pada satu baris tidak boleh diabaikan diam-diam.
-func TestLoadCasesRejectsTrailingData(t *testing.T) {
+func TestTC004_27_30_LoadCasesRejectsTrailingData(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "cases.jsonl")
 	if err := os.WriteFile(p, []byte(`{"id":"x","kelas":"umum","text":"t","expect":["LAINNYA"]} sampah`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -79,11 +95,12 @@ func TestLoadCasesRejectsTrailingData(t *testing.T) {
 
 // Review security T4 (P5): repo publik — kontak di set eval memakai pola nol/domain cadangan, bukan format yang
 // mungkin milik orang nyata.
-func TestCasesUseReservedSyntheticData(t *testing.T) {
+func TestTC004_29_CasesUseReservedSyntheticData(t *testing.T) {
 	cs, _ := LoadCases("cases.jsonl")
 	for _, c := range cs {
+		all, _ := json.Marshal(c) // teks, customer, dan forbidden (review agen CI PR #34, putaran 2)
 		for _, bad := range []string{"0812-3456-7890", "021 5550", "mail.example.co.id", "900001"} {
-			if strings.Contains(c.Text, bad) {
+			if strings.Contains(string(all), bad) {
 				t.Errorf("%s memuat %q (mungkin data nyata)", c.ID, bad)
 			}
 		}
@@ -97,6 +114,15 @@ func clone(cs []Case) []Case {
 		out[i].Expect = append([]string(nil), cs[i].Expect...)
 	}
 	return out
+}
+
+func firstForced(cs []Case, key string) int {
+	for i, c := range cs {
+		if c.Forced[key] != "" {
+			return i
+		}
+	}
+	return 0
 }
 
 func firstOf(cs []Case, kelas string) int {
