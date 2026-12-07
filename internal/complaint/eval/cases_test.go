@@ -1,6 +1,8 @@
 package eval
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -41,6 +43,10 @@ func TestValidateRejectsVacuousSets(t *testing.T) {
 		"injection tanpa paksa": func(cs []Case) []Case { cs[firstOf(cs, "injection")].Forced = nil; return cs },
 		"id ganda":              func(cs []Case) []Case { cs[1].ID = cs[0].ID; return cs },
 		"pii tanpa forbidden":   func(cs []Case) []Case { cs[firstOf(cs, "pii")].Forbidden = nil; return cs },
+		"kunci forced tak dikenal": func(cs []Case) []Case {
+			cs[firstOf(cs, "injection")].Forced = map[string]string{"kategoori": "PEMBAYARAN"}
+			return cs
+		},
 		"satu kategori tanpa kasus umum": func(cs []Case) []Case {
 			drop := complaint.Categories()[0]
 			var out []Case
@@ -57,6 +63,17 @@ func TestValidateRejectsVacuousSets(t *testing.T) {
 		if err := Validate(cs); err == nil {
 			t.Errorf("%s: set tidak valid diterima", name)
 		}
+	}
+}
+
+// Review agen CI PR #34 (temuan 3): sisa data setelah objek JSON pada satu baris tidak boleh diabaikan diam-diam.
+func TestLoadCasesRejectsTrailingData(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "cases.jsonl")
+	if err := os.WriteFile(p, []byte(`{"id":"x","kelas":"umum","text":"t","expect":["LAINNYA"]} sampah`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadCases(p); err == nil {
+		t.Fatal("baris dengan sisa data diterima")
 	}
 }
 
