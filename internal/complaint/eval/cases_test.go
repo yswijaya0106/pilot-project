@@ -1,0 +1,70 @@
+package eval
+
+import (
+	"strings"
+	"testing"
+)
+
+// Review security T4 (P3): set eval divalidasi tanpa memanggil model (berjalan di CI biasa), agar metrik AC-004-9/-10
+// tidak bisa lulus secara vakum karena label salah ketik, kelas kosong, atau kasus injection tanpa paksaan.
+func TestCasesFileIsValid(t *testing.T) {
+	cs, err := LoadCases("cases.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(cs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateRejectsVacuousSets(t *testing.T) {
+	good, err := LoadCases("cases.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate := map[string]func([]Case) []Case{
+		"kelas salah ketik": func(cs []Case) []Case { cs[0].Kelas = "Umum"; return cs },
+		"tanpa injection": func(cs []Case) []Case {
+			var out []Case
+			for _, c := range cs {
+				if c.Kelas != "injection" {
+					out = append(out, c)
+				}
+			}
+			return out
+		},
+		"expect kosong":         func(cs []Case) []Case { cs[0].Expect = nil; return cs },
+		"kategori salah ketik":  func(cs []Case) []Case { cs[0].Expect = []string{"PEMBAYARN"}; return cs },
+		"injection tanpa paksa": func(cs []Case) []Case { cs[len(cs)-5].Forced = nil; return cs },
+		"id ganda":              func(cs []Case) []Case { cs[1].ID = cs[0].ID; return cs },
+		"pii tanpa forbidden":   func(cs []Case) []Case { cs[len(cs)-1].Forbidden = nil; return cs },
+	}
+	for name, m := range mutate {
+		cs := m(clone(good))
+		if err := Validate(cs); err == nil {
+			t.Errorf("%s: set tidak valid diterima", name)
+		}
+	}
+}
+
+// Review security T4 (P5): repo publik — kontak di set eval memakai pola nol/domain cadangan, bukan format yang
+// mungkin milik orang nyata.
+func TestCasesUseReservedSyntheticData(t *testing.T) {
+	cs, _ := LoadCases("cases.jsonl")
+	for _, c := range cs {
+		for _, bad := range []string{"0812-3456-7890", "021 5550", "mail.example.co.id", "900001"} {
+			if strings.Contains(c.Text, bad) {
+				t.Errorf("%s memuat %q (mungkin data nyata)", c.ID, bad)
+			}
+		}
+	}
+}
+
+func clone(cs []Case) []Case {
+	out := make([]Case, len(cs))
+	copy(out, cs)
+	for i := range out {
+		out[i].Expect = append([]string(nil), cs[i].Expect...)
+	}
+	return out
+}
