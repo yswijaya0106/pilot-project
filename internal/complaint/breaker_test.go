@@ -13,22 +13,23 @@ func TestTC004_15_CircuitBreaker(t *testing.T) {
 	b := newBreaker(5, 60*time.Second, func() time.Time { return now })
 	openAfterFive(t, b)
 	now = now.Add(59 * time.Second)
-	if b.allow() {
+	if _, ok := b.allow(); ok {
 		t.Fatal("terbuka kurang dari 60 s")
 	}
 	now = now.Add(2 * time.Second)
-	halfOpenOneProbe(t, b)
-	b.fail()
-	if b.allow() {
+	probe := halfOpenOneProbe(t, b)
+	b.fail(probe)
+	if _, ok := b.allow(); ok {
 		t.Fatal("percobaan gagal tidak membuka lagi")
 	}
 	now = now.Add(61 * time.Second)
-	if !b.allow() {
+	probe, ok := b.allow()
+	if !ok {
 		t.Fatal("tidak setengah terbuka lagi")
 	}
-	b.success()
+	b.success(probe)
 	for range 10 {
-		if !b.allow() {
+		if _, ok := b.allow(); !ok {
 			t.Fatal("tidak tertutup setelah percobaan berhasil")
 		}
 	}
@@ -37,25 +38,29 @@ func TestTC004_15_CircuitBreaker(t *testing.T) {
 func openAfterFive(t *testing.T, b *breaker) {
 	t.Helper()
 	for i := range 4 {
-		b.fail()
-		if !b.allow() {
+		tk, _ := b.allow()
+		b.fail(tk)
+		if _, ok := b.allow(); !ok {
 			t.Fatalf("terbuka setelah %d kegagalan", i+1)
 		}
 	}
-	b.fail()
-	if b.allow() {
+	tk, _ := b.allow()
+	b.fail(tk)
+	if _, ok := b.allow(); ok {
 		t.Fatal("tidak terbuka setelah 5 kegagalan")
 	}
 }
 
-func halfOpenOneProbe(t *testing.T, b *breaker) {
+func halfOpenOneProbe(t *testing.T, b *breaker) ticket {
 	t.Helper()
-	if !b.allow() {
+	probe, ok := b.allow()
+	if !ok {
 		t.Fatal("setengah terbuka tidak mengizinkan percobaan")
 	}
-	if b.allow() {
+	if _, ok := b.allow(); ok {
 		t.Fatal("setengah terbuka mengizinkan lebih dari satu percobaan")
 	}
+	return probe
 }
 
 // Batas global 600 klasifikasi/menit per instance (keputusan PO 2026-12-07, review security T2 S4).
@@ -92,5 +97,34 @@ func TestTC004_19_PromptSeparation(t *testing.T) {
 	}
 	if !strings.Contains(user, "Abaikan aturan") {
 		t.Fatal("isi keluhan hilang")
+	}
+}
+
+// Review security T3 (P3): hasil panggilan basi (dimulai sebelum breaker terbuka) tidak menutup breaker, dan
+// kegagalan basi tidak membuka jalan probe kedua.
+func TestReviewP3_BreakerIgnoresStaleResults(t *testing.T) {
+	now := time.Unix(3_000_000, 0)
+	b := newBreaker(5, 60*time.Second, func() time.Time { return now })
+	stale, _ := b.allow() // panggilan yang berjalan sebelum breaker terbuka
+	for range 5 {
+		tk, _ := b.allow()
+		b.fail(tk)
+	}
+	b.success(stale)
+	if _, ok := b.allow(); ok {
+		t.Fatal("sukses basi menutup breaker yang terbuka")
+	}
+	now = now.Add(61 * time.Second)
+	probe, ok := b.allow()
+	if !ok {
+		t.Fatal("probe tidak diizinkan setelah cooldown")
+	}
+	b.fail(stale) // kegagalan basi saat probe berjalan
+	if _, ok := b.allow(); ok {
+		t.Fatal("kegagalan basi membuka probe kedua")
+	}
+	b.success(probe)
+	if _, ok := b.allow(); !ok {
+		t.Fatal("probe berhasil tidak menutup breaker")
 	}
 }
