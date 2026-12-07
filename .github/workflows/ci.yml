@@ -28,9 +28,13 @@ jobs:
       - name: go vet
         if: hashFiles('go.mod') != ''
         run: go vet ./...
+      - name: go vet (runner eval, build tag eval)
+        if: hashFiles('go.mod') != ''
+        run: go vet -tags eval ./internal/complaint/eval/
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         if: hashFiles('go.mod') != ''
-        with: { version: v2.15.0 }
+        # --build-tags=eval: runner eval ikut di-lint (review agen CI PR #34); tag ini hanya menambah berkas.
+        with: { version: v2.15.0, args: --build-tags=eval }
       - name: test skrip agen review (isolasi token, batas konteks, sensor secret)
         run: python3 -m unittest discover -s scripts/ci/ai-review -p 'test_*.py' -v
 
