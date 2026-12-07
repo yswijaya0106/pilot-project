@@ -300,44 +300,53 @@ func TestTC004_17_TwoWorkersExactlyOnce(t *testing.T) {
 	}
 }
 
-// TC-004-18 (AC-004-8): sewa kedaluwarsa saat worker A "macet" → worker B mengklaim ulang dan menulis; tulisan A
-// diabaikan; paling banyak 2 panggilan, tepat 1 transisi.
+// TC-004-18 (AC-004-8): sewa A kedaluwarsa saat A tertahan di panggilan model; B mengklaim ulang dan juga tertahan.
+// A selesai lebih dulu: tulisannya harus DITOLAK (sewa sudah milik B) walau status masih RECEIVED; hasil akhir milik
+// B. Tepat 1 transisi, 2 panggilan. (Penjaga status saja tidak cukup: tanpa cek sewa, hasil basi A yang menang.)
 func TestTC004_18_LeaseExpiry(t *testing.T) {
 	e := newEnv(t)
 	p := e.placeOrder(t, "P-1")
 	id := e.newComplaint(t, p, "cmp-w-0001", msg)
-	release := make(chan struct{})
-	entered := make(chan struct{}, 1)
+	releaseA, releaseB := make(chan struct{}), make(chan struct{})
+	enteredA, enteredB := make(chan struct{}, 1), make(chan struct{}, 1)
 	f := newFake(t, func(n int, _ string) (int, string, string) {
 		if n == 1 {
-			entered <- struct{}{}
-			<-release // worker A tertahan di panggilan model
+			enteredA <- struct{}{}
+			<-releaseA
 			return okReply(0.9, "hasil A")(n, "")
 		}
+		enteredB <- struct{}{}
+		<-releaseB
 		return okReply(0.8, "hasil B")(n, "")
 	})
-	var buf bytes.Buffer
-	wA := e.worker(t, f, &buf)
-	doneA := make(chan struct{})
+	var onceA, onceB sync.Once
+	unblockA := func() { onceA.Do(func() { close(releaseA) }) }
+	unblockB := func() { onceB.Do(func() { close(releaseB) }) }
+	t.Cleanup(unblockA) // berjalan sebelum server tiruan ditutup: test yang gagal tidak menggantung
+	t.Cleanup(unblockB)
+	var bufA bytes.Buffer
+	wA, wB := e.worker(t, f, &bufA), e.worker(t, f, nil)
+	doneA, doneB := make(chan struct{}), make(chan struct{})
 	go func() { _, _ = wA.RunOnce(context.Background()); close(doneA) }()
-	<-entered
+	waitOrFail(t, enteredA, "worker A tidak memanggil model")
 	if _, err := e.pool.Exec(context.Background(), "UPDATE complaints SET lease_until = now() - interval '1 second' WHERE id = $1", id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.worker(t, f, nil).RunOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	close(release)
-	<-doneA
+	go func() { _, _ = wB.RunOnce(context.Background()); close(doneB) }()
+	waitOrFail(t, enteredB, "worker B tidak mengklaim ulang setelah sewa kedaluwarsa")
+	unblockA()
+	waitOrFail(t, doneA, "worker A tidak selesai")
+	unblockB()
+	waitOrFail(t, doneB, "worker B tidak selesai")
 	status, _, _, sum, _ := e.complaintRow(t, id)
 	if status != "CLASSIFIED" || sum == nil || *sum != "hasil B" {
-		t.Fatalf("hasil akhir: %s %v", status, sum)
+		t.Fatalf("hasil akhir: %s %v (tulisan A yang sewanya hilang tidak boleh menang)", status, sum)
 	}
 	if n := e.count(t, "SELECT count(*) FROM complaint_status_history WHERE complaint_id = $1 AND to_status = 'CLASSIFIED'", id); n != 1 {
 		t.Fatalf("transisi = %d", n)
 	}
-	if f.calls.Load() != 2 || !strings.Contains(buf.String(), "lease lost") {
-		t.Fatalf("panggilan %d; log A: %s", f.calls.Load(), buf.String())
+	if f.calls.Load() != 2 || !strings.Contains(bufA.String(), "lease lost") {
+		t.Fatalf("panggilan %d; log A: %s", f.calls.Load(), bufA.String())
 	}
 }
 
@@ -474,5 +483,15 @@ func TestWorkerRespectsGlobalRate(t *testing.T) {
 	st, err := w.RunOnce(context.Background())
 	if err != nil || st.Classified != 3 || f.calls.Load() != 3 {
 		t.Fatalf("RunOnce = %+v (panggilan %d), %v", st, f.calls.Load(), err)
+	}
+}
+
+// waitOrFail menunggu channel dengan batas waktu, agar kode yang rusak membuat test gagal cepat, bukan menggantung.
+func waitOrFail[T any](t *testing.T, ch <-chan T, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatal(what)
 	}
 }

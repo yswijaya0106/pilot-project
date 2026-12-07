@@ -132,10 +132,7 @@ func (w *Worker) RunOnce(ctx context.Context) (Stats, error) {
 	for ctx.Err() == nil {
 		want := w.opts.Batch
 		if w.breaker.open() {
-			if !w.breaker.allow() {
-				break
-			}
-			want = 1
+			want = 1 // keputusan memanggil model diambil per keluhan di process (allow sekali per percobaan)
 		}
 		k := 0
 		for k < want && w.limiter.take() {
@@ -217,6 +214,9 @@ type outcome struct {
 }
 
 func (w *Worker) process(ctx context.Context, it claimed) error {
+	if !w.breaker.allow() {
+		return w.release(ctx, it) // circuit terbuka: lepas tanpa memakai percobaan
+	}
 	comp, err := w.cls.Classify(ctx, MaskForModel(it.message, it.cust))
 	var oc outcome
 	switch {
@@ -319,6 +319,15 @@ func (w *Worker) finish(ctx context.Context, it claimed, comp Completion, oc out
 			s.Triaged++
 		}
 	})
+	return nil
+}
+
+// release melepas sewa tanpa memanggil model dan mengembalikan percobaan yang dihitung saat klaim.
+func (w *Worker) release(ctx context.Context, it claimed) error {
+	if _, err := w.pool.Exec(ctx, `UPDATE complaints SET lease_token = NULL, lease_until = NULL, attempts = attempts - 1,
+		updated_at = now() WHERE id = $1::uuid AND lease_token = $2::uuid AND status = 'RECEIVED'`, it.id, it.lease); err != nil {
+		return fmt.Errorf("lepas sewa keluhan: %w", err)
+	}
 	return nil
 }
 
