@@ -60,8 +60,11 @@ func lockMigrations(ctx context.Context, conn *pgxpool.Conn) error {
 		return fmt.Errorf("naikkan statement_timeout: %w", err)
 	}
 	_, lockErr := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", MigrationLockID)
-	if _, err := conn.Exec(context.WithoutCancel(ctx), "RESET statement_timeout"); err != nil {
-		_ = conn.Conn().Close(context.WithoutCancel(ctx))
+	// Batas sendiri untuk RESET: ctx bisa sudah dibatalkan, dan statement_timeout sesi masih 2 menit.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := conn.Exec(rctx, "RESET statement_timeout"); err != nil {
+		_ = conn.Conn().Close(rctx) // pgxpool menghancurkan koneksi tertutup saat Release
 		return errors.Join(lockErr, fmt.Errorf("kembalikan statement_timeout: %w", err))
 	}
 	return lockErr

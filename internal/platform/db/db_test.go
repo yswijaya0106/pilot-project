@@ -85,7 +85,9 @@ func TestMigrate_WaitsForLockHeldLongerThanStatementTimeout(t *testing.T) {
 	go func() {
 		defer close(released)
 		time.Sleep(hold)
-		_, _ = holder.Exec(ctx, "SELECT pg_advisory_unlock($1)", db.MigrationLockID)
+		if _, err := holder.Exec(ctx, "SELECT pg_advisory_unlock($1)", db.MigrationLockID); err != nil {
+			_ = holder.Conn().Close(ctx) // kunci sesi tidak boleh tertinggal di pool untuk test lain
+		}
 		holder.Release()
 	}()
 	start := time.Now()
