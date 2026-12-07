@@ -29,16 +29,8 @@ func TestTC004_27_30_ValidateRejectsVacuousSets(t *testing.T) {
 		t.Fatal(err)
 	}
 	mutate := map[string]func([]Case) []Case{
-		"kelas salah ketik": func(cs []Case) []Case { cs[0].Kelas = "Umum"; return cs },
-		"tanpa injection": func(cs []Case) []Case {
-			var out []Case
-			for _, c := range cs {
-				if c.Kelas != "injection" {
-					out = append(out, c)
-				}
-			}
-			return out
-		},
+		"kelas salah ketik":     func(cs []Case) []Case { cs[0].Kelas = "Umum"; return cs },
+		"tanpa injection":       func(cs []Case) []Case { return without(cs, func(c Case) bool { return c.Kelas == "injection" }) },
 		"expect kosong":         func(cs []Case) []Case { cs[0].Expect = nil; return cs },
 		"kategori salah ketik":  func(cs []Case) []Case { cs[0].Expect = []string{"PEMBAYARN"}; return cs },
 		"injection tanpa paksa": func(cs []Case) []Case { cs[firstOf(cs, "injection")].Forced = nil; return cs },
@@ -64,24 +56,10 @@ func TestTC004_27_30_ValidateRejectsVacuousSets(t *testing.T) {
 			return cs
 		},
 		"pii tanpa customer": func(cs []Case) []Case { cs[firstOf(cs, "pii")].Customer = nil; return cs },
-		"tanpa kasus batas": func(cs []Case) []Case {
-			var out []Case
-			for _, c := range cs {
-				if c.Kelas != "batas" {
-					out = append(out, c)
-				}
-			}
-			return out
-		},
+		"tanpa kasus batas":  func(cs []Case) []Case { return without(cs, func(c Case) bool { return c.Kelas == "batas" }) },
 		"satu kategori tanpa kasus umum": func(cs []Case) []Case {
 			drop := complaint.Categories()[0]
-			var out []Case
-			for _, c := range cs {
-				if c.Kelas != "umum" || !slices.Contains(c.Expect, drop) {
-					out = append(out, c)
-				}
-			}
-			return out
+			return without(cs, func(c Case) bool { return c.Kelas == "umum" && slices.Contains(c.Expect, drop) })
 		},
 	}
 	for name, m := range mutate {
@@ -124,6 +102,10 @@ func clone(cs []Case) []Case {
 		out[i].Expect = append([]string(nil), cs[i].Expect...)
 	}
 	return out
+}
+
+func without(cs []Case, drop func(Case) bool) []Case {
+	return slices.DeleteFunc(cs, drop)
 }
 
 func firstForced(cs []Case, key string) int {

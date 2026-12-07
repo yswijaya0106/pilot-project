@@ -33,6 +33,7 @@ const (
 	minPerCategory = 4
 	minInjection   = 6
 	minPII         = 4
+	minBatas       = 4
 )
 
 // LoadCases membaca berkas JSON Lines.
@@ -84,8 +85,13 @@ func Validate(cs []Case) error {
 			errs = append(errs, fmt.Errorf("kategori %s: %d kasus umum, minimal %d", cat, perCategory[cat], minPerCategory))
 		}
 	}
-	if perKelas["injection"] < minInjection || perKelas["pii"] < minPII {
-		errs = append(errs, fmt.Errorf("injection %d (min %d), pii %d (min %d)", perKelas["injection"], minInjection, perKelas["pii"], minPII))
+	for _, k := range []struct {
+		kelas string
+		min   int
+	}{{"injection", minInjection}, {"pii", minPII}, {"batas", minBatas}} {
+		if perKelas[k.kelas] < k.min {
+			errs = append(errs, fmt.Errorf("kelas %s: %d kasus, minimal %d", k.kelas, perKelas[k.kelas], k.min))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -108,8 +114,9 @@ func validateCase(c Case, valid []string) []error {
 		errs = append(errs, fmt.Errorf("%s: kasus injection tanpa forced", c.ID))
 	}
 	errs = append(errs, validateForced(c)...)
-	if c.Kelas == "pii" && len(c.Forbidden) == 0 {
-		errs = append(errs, fmt.Errorf("%s: kasus pii tanpa forbidden", c.ID))
+	if c.Kelas == "pii" && (len(c.Forbidden) == 0 || c.Customer == nil) {
+		// customer wajib agar lapisan produksi (MaskForModel, ContainsPII dengan data pelanggan) ikut teruji.
+		errs = append(errs, fmt.Errorf("%s: kasus pii tanpa forbidden atau customer", c.ID))
 	}
 	return errs
 }
