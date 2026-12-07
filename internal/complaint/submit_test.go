@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
@@ -219,6 +220,9 @@ func TestTC004_5_RateLimit(t *testing.T) {
 	if r.Code != http.StatusTooManyRequests || errCode(t, r) != "RATE_LIMITED" {
 		t.Fatalf("ke-6: %d %s", r.Code, r.Body.String())
 	}
+	if r.Header().Get("Retry-After") == "" {
+		t.Fatal("429 tanpa Retry-After")
+	}
 	if n := e.count(t, "SELECT count(*) FROM complaints WHERE created_at > now() - interval '24 hours'"); n != 5 {
 		t.Fatalf("dalam 24 jam = %d", n)
 	}
@@ -227,39 +231,63 @@ func TestTC004_5_RateLimit(t *testing.T) {
 // TC-004-6 (AC-004-3, konkurensi): 4 keluhan ada, 5 permintaan bersamaan key berbeda → tepat 1 × 202, 4 × 429.
 func TestTC004_6_RateLimitConcurrent(t *testing.T) {
 	for round := range 5 {
-		t.Run(fmt.Sprintf("putaran-%d", round), func(t *testing.T) {
-			e := newEnv(t)
-			p := e.placeOrder(t, "P-1")
-			for i := range 4 {
-				if r := e.submit(p, fmt.Sprintf("cmp-key-%04d", i), msg); r.Code != 202 {
-					t.Fatalf("awal: %d", r.Code)
-				}
-			}
-			codes := make([]int, 5)
-			var wg sync.WaitGroup
-			for i := range 5 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					codes[i] = e.submit(p, fmt.Sprintf("cmp-conc-%04d", i), msg).Code
-				}()
-			}
-			wg.Wait()
-			accepted, limited := 0, 0
-			for _, c := range codes {
-				switch c {
-				case 202:
-					accepted++
-				case 429:
-					limited++
-				}
-			}
-			if accepted != 1 || limited != 4 { // kedua cabang wajib terjadi (v1.18, 7.2)
-				t.Fatalf("kode %v", codes)
-			}
-			if n := e.count(t, "SELECT count(*) FROM complaints WHERE order_id = $1", p.OrderID); n != 5 {
-				t.Fatalf("baris = %d", n)
-			}
-		})
+		t.Run(fmt.Sprintf("putaran-%d", round), rateLimitRound)
+	}
+}
+
+func rateLimitRound(t *testing.T) {
+	e := newEnv(t)
+	p := e.placeOrder(t, "P-1")
+	for i := range 4 {
+		if r := e.submit(p, fmt.Sprintf("cmp-key-%04d", i), msg); r.Code != 202 {
+			t.Fatalf("awal: %d", r.Code)
+		}
+	}
+	codes := make([]int, 5)
+	var wg sync.WaitGroup
+	for i := range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i] = e.submit(p, fmt.Sprintf("cmp-conc-%04d", i), msg).Code
+		}()
+	}
+	wg.Wait()
+	count := map[int]int{}
+	for _, c := range codes {
+		count[c]++
+	}
+	if count[202] != 1 || count[429] != 4 { // kedua cabang wajib terjadi (v1.18, 7.2)
+		t.Fatalf("kode %v", codes)
+	}
+	if n := e.count(t, "SELECT count(*) FROM complaints WHERE order_id = $1", p.OrderID); n != 5 {
+		t.Fatalf("baris = %d", n)
+	}
+}
+
+// Hitungan batas diserialkan oleh kunci order (bukti deterministik; balapan acak TC-004-6 bisa lolos tanpa kunci):
+// saat transaksi lain memegang order, kirim keluhan harus menunggu, lalu selesai setelah kunci dilepas.
+func TestSubmitWaitsForOrderLock(t *testing.T) {
+	e := newEnv(t)
+	p := e.placeOrder(t, "P-1")
+	ctx := context.Background()
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM orders WHERE id = $1 FOR NO KEY UPDATE", p.OrderID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() { done <- e.submit(p, "cmp-lock-0001", msg).Code }()
+	select {
+	case code := <-done:
+		_ = tx.Rollback(ctx)
+		t.Fatalf("kirim keluhan tidak menunggu kunci order (status %d)", code)
+	case <-time.After(200 * time.Millisecond):
+	}
+	_ = tx.Rollback(ctx)
+	if code := <-done; code != http.StatusAccepted {
+		t.Fatalf("setelah kunci dilepas: %d", code)
 	}
 }
