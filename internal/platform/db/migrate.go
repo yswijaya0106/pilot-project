@@ -11,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// migrationLockID adalah kunci advisory agar beberapa instance yang start bersamaan tidak menjalankan migrasi ganda.
-const migrationLockID = 2026120401
+// MigrationLockID adalah kunci advisory agar beberapa instance yang start bersamaan tidak menjalankan migrasi ganda.
+const MigrationLockID = 2026120401
 
 // Migrate menjalankan file *.sql di fsys yang belum tercatat di schema_migrations, berurutan, satu transaksi per file.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
@@ -28,10 +28,10 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
 	}
 	defer conn.Release()
 
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationLockID); err != nil {
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", MigrationLockID); err != nil {
 		return fmt.Errorf("kunci migrasi: %w", err)
 	}
-	defer func() { _, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", migrationLockID) }()
+	defer func() { _, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", MigrationLockID) }()
 
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
