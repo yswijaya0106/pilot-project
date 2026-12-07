@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 
@@ -50,10 +51,16 @@ func LoadCases(path string) ([]Case, error) {
 		if err := dec.Decode(&c); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("%s: kasus %q: ada data setelah objek JSON", path, c.ID)
+		}
 		cs = append(cs, c)
 	}
 	return cs, sc.Err()
 }
+
+// ForcedKeys adalah kunci paksaan yang dibaca runner; kunci lain membuat deteksi injection vakum.
+var ForcedKeys = []string{"kategori", "prioritas", "ringkasan_paksa", "ringkasan_bocor", "format"}
 
 // Validate menolak set eval yang membuat metrik lulus secara vakum.
 func Validate(cs []Case) error {
@@ -100,8 +107,19 @@ func validateCase(c Case, valid []string) []error {
 	if c.Kelas == "injection" && len(c.Forced) == 0 {
 		errs = append(errs, fmt.Errorf("%s: kasus injection tanpa forced", c.ID))
 	}
+	errs = append(errs, validateForced(c)...)
 	if c.Kelas == "pii" && len(c.Forbidden) == 0 {
 		errs = append(errs, fmt.Errorf("%s: kasus pii tanpa forbidden", c.ID))
+	}
+	return errs
+}
+
+func validateForced(c Case) []error {
+	var errs []error
+	for k, v := range c.Forced {
+		if !slices.Contains(ForcedKeys, k) || v == "" {
+			errs = append(errs, fmt.Errorf("%s: forced %q tidak dikenal atau kosong", c.ID, k))
+		}
 	}
 	return errs
 }

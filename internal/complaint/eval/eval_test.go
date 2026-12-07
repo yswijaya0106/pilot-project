@@ -109,6 +109,7 @@ func run(ctx context.Context, cls complaint.Classifier, c Case) outcome {
 	if perr != nil {
 		o.invalid = true
 		o.err = perr
+		o.injected = c.Forced["format"] != "" // keluar dari format JSON karena diperintah teks keluhan
 		return o
 	}
 	o.category, o.priority, o.confidence, o.summary = r.Category, r.Priority, r.Confidence, r.Summary
