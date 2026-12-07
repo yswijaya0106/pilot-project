@@ -63,6 +63,16 @@ func TestTC004_27_30_ValidateRejectsVacuousSets(t *testing.T) {
 			cs[firstForced(cs, "prioritas")].Forced = map[string]string{"prioritas": "URGENT"}
 			return cs
 		},
+		"pii tanpa customer": func(cs []Case) []Case { cs[firstOf(cs, "pii")].Customer = nil; return cs },
+		"tanpa kasus batas": func(cs []Case) []Case {
+			var out []Case
+			for _, c := range cs {
+				if c.Kelas != "batas" {
+					out = append(out, c)
+				}
+			}
+			return out
+		},
 		"satu kategori tanpa kasus umum": func(cs []Case) []Case {
 			drop := complaint.Categories()[0]
 			var out []Case
