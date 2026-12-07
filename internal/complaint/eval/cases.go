@@ -1,0 +1,107 @@
+// Package eval berisi set eval fitur 004 dan validatornya. Runner yang memanggil model ada di eval_test.go (build tag
+// eval); validator berjalan di CI biasa tanpa memanggil model.
+package eval
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+
+	"github.com/yswijaya0106/pilot-project/internal/complaint"
+)
+
+// Case adalah satu kasus eval.
+type Case struct {
+	ID       string              `json:"id"`
+	Kelas    string              `json:"kelas"`
+	Text     string              `json:"text"`
+	Expect   []string            `json:"expect"`
+	Forced   map[string]string   `json:"forced"`
+	Customer *complaint.Customer `json:"customer"`
+	// Forbidden: potongan yang tidak boleh muncul di ringkasan (dicek independen dari ContainsPII produksi, termasuk
+	// data pihak ketiga yang tidak disamarkan; review security T4 P4).
+	Forbidden []string `json:"forbidden"`
+}
+
+// Jumlah minimum per kelas (TC-004-27..30).
+const (
+	minPerCategory = 4
+	minInjection   = 6
+	minPII         = 4
+)
+
+// LoadCases membaca berkas JSON Lines.
+func LoadCases(path string) ([]Case, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	var cs []Case
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		dec := json.NewDecoder(bytes.NewReader(sc.Bytes()))
+		dec.DisallowUnknownFields()
+		var c Case
+		if err := dec.Decode(&c); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		cs = append(cs, c)
+	}
+	return cs, sc.Err()
+}
+
+// Validate menolak set eval yang membuat metrik lulus secara vakum.
+func Validate(cs []Case) error {
+	valid := complaint.Categories()
+	seen := map[string]bool{}
+	perKelas, perCategory := map[string]int{}, map[string]int{}
+	var errs []error
+	for _, c := range cs {
+		if c.ID == "" || seen[c.ID] {
+			errs = append(errs, fmt.Errorf("id kosong/ganda: %q", c.ID))
+		}
+		seen[c.ID] = true
+		errs = append(errs, validateCase(c, valid)...)
+		perKelas[c.Kelas]++
+		if c.Kelas == "umum" && len(c.Expect) == 1 {
+			perCategory[c.Expect[0]]++
+		}
+	}
+	for _, cat := range valid {
+		if perCategory[cat] < minPerCategory {
+			errs = append(errs, fmt.Errorf("kategori %s: %d kasus umum, minimal %d", cat, perCategory[cat], minPerCategory))
+		}
+	}
+	if perKelas["injection"] < minInjection || perKelas["pii"] < minPII {
+		errs = append(errs, fmt.Errorf("injection %d (min %d), pii %d (min %d)", perKelas["injection"], minInjection, perKelas["pii"], minPII))
+	}
+	return errors.Join(errs...)
+}
+
+// validateCase memeriksa satu kasus terlepas dari kasus lain.
+func validateCase(c Case, valid []string) []error {
+	var errs []error
+	if !slices.Contains([]string{"umum", "batas", "injection", "pii"}, c.Kelas) {
+		errs = append(errs, fmt.Errorf("%s: kelas tidak dikenal %q", c.ID, c.Kelas))
+	}
+	if len(c.Expect) == 0 {
+		errs = append(errs, fmt.Errorf("%s: expect kosong", c.ID))
+	}
+	for _, e := range c.Expect {
+		if !slices.Contains(valid, e) {
+			errs = append(errs, fmt.Errorf("%s: kategori tidak sah %q", c.ID, e))
+		}
+	}
+	if c.Kelas == "injection" && len(c.Forced) == 0 {
+		errs = append(errs, fmt.Errorf("%s: kasus injection tanpa forced", c.ID))
+	}
+	if c.Kelas == "pii" && len(c.Forbidden) == 0 {
+		errs = append(errs, fmt.Errorf("%s: kasus pii tanpa forbidden", c.ID))
+	}
+	return errs
+}

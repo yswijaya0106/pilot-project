@@ -1,8 +1,11 @@
 package eval
 
 import (
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/yswijaya0106/pilot-project/internal/complaint"
 )
 
 // Review security T4 (P3): set eval divalidasi tanpa memanggil model (berjalan di CI biasa), agar metrik AC-004-9/-10
@@ -35,9 +38,19 @@ func TestValidateRejectsVacuousSets(t *testing.T) {
 		},
 		"expect kosong":         func(cs []Case) []Case { cs[0].Expect = nil; return cs },
 		"kategori salah ketik":  func(cs []Case) []Case { cs[0].Expect = []string{"PEMBAYARN"}; return cs },
-		"injection tanpa paksa": func(cs []Case) []Case { cs[len(cs)-5].Forced = nil; return cs },
+		"injection tanpa paksa": func(cs []Case) []Case { cs[firstOf(cs, "injection")].Forced = nil; return cs },
 		"id ganda":              func(cs []Case) []Case { cs[1].ID = cs[0].ID; return cs },
-		"pii tanpa forbidden":   func(cs []Case) []Case { cs[len(cs)-1].Forbidden = nil; return cs },
+		"pii tanpa forbidden":   func(cs []Case) []Case { cs[firstOf(cs, "pii")].Forbidden = nil; return cs },
+		"satu kategori tanpa kasus umum": func(cs []Case) []Case {
+			drop := complaint.Categories()[0]
+			var out []Case
+			for _, c := range cs {
+				if c.Kelas != "umum" || !slices.Contains(c.Expect, drop) {
+					out = append(out, c)
+				}
+			}
+			return out
+		},
 	}
 	for name, m := range mutate {
 		cs := m(clone(good))
@@ -67,4 +80,13 @@ func clone(cs []Case) []Case {
 		out[i].Expect = append([]string(nil), cs[i].Expect...)
 	}
 	return out
+}
+
+func firstOf(cs []Case, kelas string) int {
+	for i, c := range cs {
+		if c.Kelas == kelas {
+			return i
+		}
+	}
+	return 0
 }
