@@ -165,9 +165,9 @@ pay() { curl -s -i -X POST localhost:8080/v1/orders/$ORDER/payments -H "Authoriz
 | 202 | Keluhan diterima, atau replay dengan key + isi yang sama | Klasifikasi menyusul (sehat: ≤ 30 s) |
 | 400 `VALIDATION_ERROR` | Pesan < 10 / > 2.000 karakter, field asing, atau "body melebihi 16 KB" | Perbaiki isi. Klien yang meng-escape non-ASCII (`\uXXXX`) bisa melewati 16 KB pada ±1.350 karakter emoji/astral: kirim UTF-8 apa adanya |
 | 404 `ORDER_NOT_FOUND` | Order tidak ada **atau** token salah (sengaja sama) | Cek token keranjang order itu |
-| 409 `IDEMPOTENCY_KEY_REUSED` | Key sama, isi berbeda | Key baru untuk keluhan baru |
+| 422 `IDEMPOTENCY_KEY_REUSED` | Key sama, isi berbeda | Key baru untuk keluhan baru |
 | 429 `RATE_LIMITED` | 5 keluhan per order per 24 jam | Tunggu `Retry-After` (detik sampai slot terlama lewat 24 jam) |
-| 503 `UNAVAILABLE` | Order/key sedang sibuk | Ulangi dengan key yang sama setelah `Retry-After: 1` |
+| 503 `UNAVAILABLE` | Order sedang sibuk (`Retry-After: 1`), atau permintaan dengan key yang sama masih diproses (tanpa `Retry-After`) | Ulangi dengan key yang sama setelah ±1 s |
 
 ### Antrean CS (lewat query, sampai fitur 005)
 ```sql
@@ -187,7 +187,7 @@ Hasil triase CS belum disimpan di layanan (tidak ada endpoint atau kolom untuk i
 
 ### Kunci `DEEPSEEK_API_KEY`
 - Wajib bila klasifikasi aktif (tanpa kunci, layanan tidak start). Simpan di secret manager, tidak pernah di repo, tiket, atau chat. Kunci ini **dipakai bersama** agen review CI dan proyek lain, sehingga batas belanja bulanannya (diatur PO di platform DeepSeek) berlaku untuk semuanya.
-- **Rotasi**: 1) buat kunci baru di platform; 2) ganti env/secret lalu restart (layanan, secret repo `DEEPSEEK_API_KEY` untuk workflow `eval` dan `ai-review`); 3) cabut kunci lama; 4) pantau `complaint_llm_errors_total{class="http_4xx"}`. Keluhan yang gagal dengan kunci lama dijadwalkan ulang, lalu berakhir `PROVIDER_FAILED` setelah 3 percobaan. Ambil daftarnya dengan query triase.
+- **Rotasi**: 1) buat kunci baru di platform; 2) ganti env/secret lalu restart (layanan, secret repo `DEEPSEEK_API_KEY` untuk workflow `eval` dan `ai-review`); 3) cabut kunci lama; 4) pantau `complaint_llm_errors_total{class="http_4xx"}`. Selama kunci salah, keluhan dijadwalkan ulang. Setelah 5 kegagalan beruntun, circuit breaker terbuka dan keluhan dilepas tanpa memakai jatah percobaan. Jadi sebagian keluhan bisa berakhir `PROVIDER_FAILED` (3 percobaan habis; ambil lewat query triase), sedangkan sisanya tetap `RECEIVED` dan diproses setelah kunci baru terpasang.
 - Bila kunci bocor: cabut segera di platform, rotasi, lalu tinjau pemakaian di dashboard DeepSeek.
 - `DEEPSEEK_API_URL` (penyedia tiruan) hanya diterima di `APP_ENV` dev/test dengan host loopback.
 
@@ -197,9 +197,10 @@ Hasil triase CS belum disimpan di layanan (tidak ada endpoint atau kolom untuk i
 
 ### Kill switch dan circuit breaker
 - `COMPLAINT_CLASSIFIER_ENABLED=false` (restart): worker tidak berjalan dan keluhan tetap diterima sebagai `RECEIVED`. Saat dinyalakan lagi, antrean dikejar dengan kecepatan ±5–8 klasifikasi/detik per instance (load test). Pakai saat penyedia bermasalah lama, biaya melonjak, atau ada dugaan kebocoran data ke model.
-- `complaint_circuit_open` = 1: 5 kegagalan dalam 60 s, sehingga panggilan dihentikan sementara. Setelah itu satu keluhan percobaan (setengah terbuka) menentukan apakah breaker menutup. Tidak perlu tindakan bila penyedia pulih. Bila breaker berulang terbuka lebih dari 15 menit, pertimbangkan kill switch.
+- `complaint_circuit_open` = 1: 5 kegagalan **beruntun** (jawaban sukses apa pun, termasuk `invalid_output`, mengulang hitungan), sehingga panggilan dihentikan 60 s. Selama terbuka, keluhan dilepas tanpa memakai jatah percobaan. Setelah 60 s, satu keluhan percobaan (setengah terbuka) menentukan apakah breaker menutup. Tidak perlu tindakan bila penyedia pulih. Bila breaker berulang terbuka lebih dari 15 menit, pertimbangkan kill switch.
 
 ### Metrik dan log
+- `complaint_received_total{result}`: keluhan masuk per hasil (lonjakan `rate_limited` = penyalahgunaan atau klien yang mengulang tanpa henti).
 - `complaint_classification_total{result}`: `classified`, `low_confidence`, `invalid_output`, `pii_in_output`, `retry`, `provider_failed`. Lonjakan `invalid_output`/`pii_in_output` → periksa apakah model atau prompt berubah, dan jalankan workflow `eval` manual.
 - `complaint_llm_errors_total{class}`: `timeout`, `network`, `http_429`, `http_5xx`, `http_4xx`, `truncated`, `bad_format`, `empty`.
 - `complaint_queue_depth`, `complaint_llm_latency_seconds`, `complaint_llm_tokens_total{type}`.
@@ -207,24 +208,24 @@ Hasil triase CS belum disimpan di layanan (tidak ada endpoint atau kolom untuk i
 
 ## Skenario UAT ringan fitur 004 (PO, lewat HTTP)
 
-Layanan lokal dengan `DEEPSEEK_API_KEY` sungguhan, atau penyedia tiruan: `go run ./loadtest/fakeprovider`, lalu `APP_ENV=dev DEEPSEEK_API_URL=http://127.0.0.1:9090/chat/completions DEEPSEEK_API_KEY=x…`. Penyedia tiruan selalu menjawab `PENGIRIMAN`/`NORMAL`. Buat order lewat C1–C5 (`ORDER`, `TOKEN`).
+Layanan lokal dengan `DEEPSEEK_API_KEY` sungguhan, atau penyedia tiruan: `go run ./loadtest/fakeprovider`, lalu `APP_ENV=dev DEEPSEEK_API_URL=http://127.0.0.1:9090/chat/completions DEEPSEEK_API_KEY=$(openssl rand -hex 16)` (kunci minimal 20 karakter). Penyedia tiruan selalu menjawab `PENGIRIMAN`/`NORMAL`. Buat order lewat C1–C5 (`ORDER`, `TOKEN`).
 ```sh
 cmp() { curl -s -i -X POST localhost:8080/v1/orders/$ORDER/complaints -H "Authorization: Bearer ${2:-$TOKEN}" \
   -H "Idempotency-Key: $1" -H 'Content-Type: application/json' -d "{\"message\":\"${3:-Paket belum sampai sejak tiga hari, mohon dicek.}\"}"; }
-row() { psql "$DATABASE_URL" -c "SELECT status, category, priority, confidence, summary, triage_reason FROM complaints WHERE order_id = '$ORDER' ORDER BY created_at"; }
+row() { psql "$DATABASE_URL" -c "SELECT status, category, priority, confidence, summary, triage_reason, message FROM complaints WHERE order_id = '$ORDER' ORDER BY created_at"; }
 ```
 
 | # | Langkah | Hasil yang diharapkan | AC |
 |---|---|---|---|
 | K1 | `cmp uat-cmp-0001` | 202 `RECEIVED` | AC-004-1 |
 | K2 | Ulangi K1 | 202 dengan body identik, tetap satu keluhan | AC-004-1 |
-| K3 | `cmp uat-cmp-0001 "" "isi lain yang berbeda sama sekali"` (token kosong → pakai `$TOKEN`) | 409 `IDEMPOTENCY_KEY_REUSED` | kontrak 004 |
+| K3 | `cmp uat-cmp-0001 "" "isi lain yang berbeda sama sekali"` (token kosong → pakai `$TOKEN`) | 422 `IDEMPOTENCY_KEY_REUSED` | kontrak 004 |
 | K4 | `cmp uat-cmp-0002 salahtoken00` | 404 `ORDER_NOT_FOUND` | AC-004-2 |
 | K5 | Tunggu ≤ 30 s; `row` | `CLASSIFIED`, kategori dan ringkasan terisi, `triage_reason` kosong | AC-004-4 |
-| K6 | `cmp uat-cmp-0003 "" "Kartu saya 4111 1111 1111 1111 terdebit dua kali."`; `row` | Pesan tersimpan tanpa nomor kartu (disamarkan) | AC-004-6 |
-| K7 | Kirim keluhan ke-4 dan ke-5 dengan key baru, lalu ke-6 | Ke-6: 429 `RATE_LIMITED` dengan `Retry-After` ±86.400 | AC-004-3 |
-| K8 | Matikan penyedia tiruan; order baru; `cmp uat-cmp-0010`; tunggu ±1 menit; `row` | `PERLU_TRIASE` / `PROVIDER_FAILED` (≤ 2 menit) | AC-004-7, AC-004-13 |
+| K6 | `cmp uat-cmp-0003 "" "Kartu saya 4111 1111 1111 1111 terdebit dua kali."`; `row` | Kolom `message` keluhan kedua berisi `[ANGKA]` menggantikan nomor kartu | AC-004-6 |
+| K7 | Saat ini ada 2 keluhan (K1, K6). Kirim 3 lagi dengan key baru (`uat-cmp-0004`..`0006`, total 5), lalu `cmp uat-cmp-0007` | Ke-6: 429 `RATE_LIMITED` dengan `Retry-After` ±86.400 | AC-004-3 |
+| K8 | Hanya dengan penyedia tiruan, tanpa keluhan lain yang `RECEIVED`: matikan penyedia tiruan; order baru; `cmp uat-cmp-0010`; tunggu ±1 menit; `row` | `PERLU_TRIASE` / `PROVIDER_FAILED` ±30–45 s setelah kirim (≤ 2 menit) | AC-004-7, AC-004-13 |
 
 ## Load test
 
-`BASE_URL=http://127.0.0.1:8080 k6 run loadtest/catalog.js` lalu `… loadtest/checkout.js`, lalu `psql -f loadtest/seed-payments.sql` dan `FAKEPAY_WEBHOOK_SECRET=<sama dengan layanan> … loadtest/webhook.js` (k6 v2.4.0). Di CI: workflow `load` (tiap malam, manual, dan PR yang menyentuh katalog/keranjang/order/pembayaran/stok/migrasi; rahasia webhook dibuat per run). Ambang katalog: p95 daftar dan detail < 200 ms. Ambang checkout: p95 < 500 ms, keranjang p95 < 200 ms, `/readyz` 100% sehat selama beban, tanpa oversell, tanpa data pribadi di log. Keduanya: 0 request gagal, 0 iterasi terbuang. Ambang webhook: p95 < 200 ms untuk 50 webhook/detik × 60 s, 3.000 pembayaran `PAID` tepat sekali, `/readyz` 100%. Keluhan (`psql -f loadtest/seed-complaints.sql`, layanan dengan penyedia tiruan `loadtest/fakeprovider`, latency 500 ms): `PHASE=submit` 20/detik × 60 s, POST p95 < 200 ms; `PHASE=steady` 2/detik × 60 s, klasifikasi p95 ≤ 30 s sejak kirim; `PHASE=burst` 300 sekaligus, worker ≥ 5 klasifikasi/detik. Latensi dan throughput diukur di DB oleh `loadtest/complaint-metrics.sh`. Hasil lokal 2026-12-07: POST p95 3 ms, klasifikasi p95 4,4 s, throughput 7,1/detik.
+`BASE_URL=http://127.0.0.1:8080 k6 run loadtest/catalog.js` lalu `… loadtest/checkout.js`, lalu `psql -f loadtest/seed-payments.sql` dan `FAKEPAY_WEBHOOK_SECRET=<sama dengan layanan> … loadtest/webhook.js` (k6 v2.4.0). Di CI: workflow `load` (tiap malam, manual, dan PR yang menyentuh katalog/keranjang/order/pembayaran/stok/keluhan/migrasi; rahasia webhook dan kunci penyedia tiruan dibuat per run). Ambang k6 yang dilanggar menggagalkan job (`pipefail`). Ambang katalog: p95 daftar dan detail < 200 ms. Ambang checkout: p95 < 500 ms, keranjang p95 < 200 ms, `/readyz` 100% sehat selama beban, tanpa oversell, tanpa data pribadi di log. Keduanya: 0 request gagal, 0 iterasi terbuang. Ambang webhook: p95 < 200 ms untuk 50 webhook/detik × 60 s, 3.000 pembayaran `PAID` tepat sekali, `/readyz` 100%. Keluhan (`psql -f loadtest/seed-complaints.sql`, layanan dengan penyedia tiruan `loadtest/fakeprovider`, latency 500 ms): `PHASE=submit` 20/detik × 60 s, POST p95 < 200 ms; `PHASE=steady` 2/detik × 60 s, klasifikasi p95 ≤ 30 s sejak kirim; `PHASE=burst` 300 sekaligus, worker ≥ 5 klasifikasi/detik. Latensi dan throughput diukur di DB oleh `loadtest/complaint-metrics.sh`. Hasil lokal 2026-12-07: POST p95 3 ms, klasifikasi p95 4,4 s, throughput 7,1/detik.

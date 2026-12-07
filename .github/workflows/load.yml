@@ -15,6 +15,13 @@ on:
 permissions:
   contents: read
 
+# `shell: bash` = `bash --noprofile --norc -eo pipefail`. Tanpa ini, step memakai `bash -e` tanpa pipefail sehingga
+# `k6 run … | tee` selalu keluar 0 dan ambang k6 yang dilanggar tidak pernah menggagalkan job (review T5, berlaku
+# sejak fitur 001).
+defaults:
+  run:
+    shell: bash
+
 env:
   K6_VERSION: v2.4.0
 
@@ -47,6 +54,7 @@ jobs:
           # hanya diterima di APP_ENV dev/test; kunci sintetis dibuat per run (tidak pernah ke DeepSeek).
           go build -o bin/fakeprovider ./loadtest/fakeprovider
           FAKE_ADDR=127.0.0.1:9090 FAKE_LATENCY=500ms ./bin/fakeprovider > fakeprovider.log 2>&1 &
+          curl -s -o /dev/null --retry 20 --retry-connrefused --retry-delay 1 -X POST http://127.0.0.1:9090/chat/completions
           FAKE_KEY="$(openssl rand -hex 16)"
           echo "::add-mask::$FAKE_KEY"
           APP_ENV=test DEEPSEEK_API_URL=http://127.0.0.1:9090/chat/completions DEEPSEEK_API_KEY="$FAKE_KEY" \
@@ -89,20 +97,23 @@ jobs:
         run: BASE_URL=http://127.0.0.1:8080 PHASE=submit k6 run --no-color loadtest/complaint.js | tee -a k6.txt
       - name: keluhan beban terklasifikasi semua (penyedia tiruan sehat)
         run: |
-          read -r total classified triage pending p95 tput <<< "$(loadtest/complaint-metrics.sh 0 1199 300)"
+          out=$(loadtest/complaint-metrics.sh 0 1199 300)
+          read -r total classified triage pending p95 tput <<< "$out"
           echo "kirim: $total keluhan, CLASSIFIED $classified, PERLU_TRIASE $triage, RECEIVED $pending, throughput antrean $tput/s" | tee -a "$GITHUB_STEP_SUMMARY"
           # k6 constant-arrival-rate bisa memulai sedikit kurang dari 1.200 iterasi (lihat invarian webhook).
           test "$total" -ge 1190 && test "$classified" = "$total"
       - name: latensi klasifikasi 2/detik × 60 s, p95 ≤ 30 s sejak kirim (TC-004-31)
         run: |
           BASE_URL=http://127.0.0.1:8080 PHASE=steady k6 run --no-color loadtest/complaint.js | tee -a k6.txt
-          read -r total classified triage pending p95 tput <<< "$(loadtest/complaint-metrics.sh 1200 1319 120)"
+          out=$(loadtest/complaint-metrics.sh 1200 1319 120)
+          read -r total classified triage pending p95 tput <<< "$out"
           echo "steady: $total keluhan, CLASSIFIED $classified, p95 latensi klasifikasi ${p95} s (≤ 30)" | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$total" -ge 115 && test "$classified" = "$total" && awk -v v="$p95" 'BEGIN { exit !(v <= 30) }'
+          test "$total" -ge 115 && test "$classified" = "$total" && awk -v v="$p95" 'BEGIN { exit !(v >= 0 && v <= 30) }'
       - name: throughput worker 300 keluhan sekaligus, ≥ 5/detik (TC-004-31)
         run: |
           BASE_URL=http://127.0.0.1:8080 PHASE=burst k6 run --no-color loadtest/complaint.js | tee -a k6.txt
-          read -r total classified triage pending p95 tput <<< "$(loadtest/complaint-metrics.sh 1320 1619 180)"
+          out=$(loadtest/complaint-metrics.sh 1320 1619 180)
+          read -r total classified triage pending p95 tput <<< "$out"
           echo "burst: $total keluhan, CLASSIFIED $classified, throughput ${tput}/s (≥ 5; termasuk jeda polling ≤ 5 s), p95 ${p95} s" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$total" = "300" && test "$classified" = "300" && awk -v v="$tput" 'BEGIN { exit !(v >= 5) }'
       - name: memori dan goroutine setelah beban
