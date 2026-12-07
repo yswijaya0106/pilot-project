@@ -128,3 +128,18 @@ func TestReviewP3_BreakerIgnoresStaleResults(t *testing.T) {
 		t.Fatal("probe berhasil tidak menutup breaker")
 	}
 }
+
+// Generasi: hasil probe lama (generasi sebelumnya) yang datang terlambat tidak mengubah status breaker sekarang.
+func TestBreakerIgnoresStaleProbe(t *testing.T) {
+	now := time.Unix(4_000_000, 0)
+	b := newBreaker(1, 60*time.Second, func() time.Time { return now })
+	tk, _ := b.allow()
+	b.fail(tk) // terbuka
+	now = now.Add(61 * time.Second)
+	probe1, _ := b.allow()
+	b.fail(probe1)    // probe 1 gagal → terbuka lagi
+	b.success(probe1) // hasil basi probe 1 datang lagi
+	if _, ok := b.allow(); ok {
+		t.Fatal("hasil basi probe lama menutup breaker")
+	}
+}

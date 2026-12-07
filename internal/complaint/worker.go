@@ -22,6 +22,7 @@ const (
 	backoffBase     = 10 * time.Second
 	breakerFailures = 5
 	breakerCooldown = 60 * time.Second
+	writeTimeout    = 5 * time.Second
 )
 
 // WorkerOptions: nilai bawaan dari plan 004 (G1): tiap 5 s, batch 10, paralel 4, 600 klasifikasi/menit.
@@ -48,6 +49,7 @@ type Worker struct {
 	log     *slog.Logger
 
 	results  *prometheus.CounterVec
+	errorsBy *prometheus.CounterVec
 	tokens   *prometheus.CounterVec
 	latency  prometheus.Histogram
 	cost     prometheus.Counter
@@ -77,6 +79,8 @@ func NewWorker(pool *pgxpool.Pool, cls Classifier, reg prometheus.Registerer, op
 		limiter: newLimiter(opts.RatePerMinute, time.Now),
 		results: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "complaint_classification_total",
 			Help: "Hasil klasifikasi: classified, low_confidence, invalid_output, pii_in_output, provider_failed, retry."}, []string{"result"}),
+		errorsBy: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "complaint_llm_errors_total",
+			Help: "Kegagalan penyedia per kelas: http_4xx, http_429, http_5xx, timeout, network, bad_format, truncated, empty."}, []string{"class"}),
 		tokens: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "complaint_llm_tokens_total",
 			Help: "Token LLM: input, output, cache_hit."}, []string{"type"}),
 		latency: prometheus.NewHistogram(prometheus.HistogramOpts{Name: "complaint_llm_latency_seconds",
@@ -85,7 +89,7 @@ func NewWorker(pool *pgxpool.Pool, cls Classifier, reg prometheus.Registerer, op
 		circuit: prometheus.NewGauge(prometheus.GaugeOpts{Name: "complaint_circuit_open", Help: "1 bila circuit breaker terbuka."}),
 		queue:   prometheus.NewGauge(prometheus.GaugeOpts{Name: "complaint_queue_depth", Help: "Keluhan RECEIVED yang menunggu."}),
 	}
-	reg.MustRegister(w.results, w.tokens, w.latency, w.cost, w.circuit, w.queue)
+	reg.MustRegister(w.results, w.errorsBy, w.tokens, w.latency, w.cost, w.circuit, w.queue)
 	return w
 }
 
@@ -129,10 +133,13 @@ func (w *Worker) RunOnce(ctx context.Context) (Stats, error) {
 	w.mu.Unlock()
 	w.updateQueue(ctx)
 	var errs []error
+	// Klaim per gelombang maksimal Parallel keluhan, langsung diproses: sewa 60 s cukup untuk satu panggilan (20 s),
+	// tidak terpakai menunggu gelombang sebelumnya (review security T3, P2). Batch membatasi satu gelombang.
+	wave := min(w.opts.Parallel, w.opts.Batch)
 	for ctx.Err() == nil {
-		want := w.opts.Batch
+		want := wave
 		if w.breaker.open() {
-			want = 1 // keputusan memanggil model diambil per keluhan di process (allow sekali per percobaan)
+			want = 1 // keputusan memanggil model diambil per keluhan di process (izin sekali per percobaan)
 		}
 		k := 0
 		for k < want && w.limiter.take() {
@@ -147,7 +154,7 @@ func (w *Worker) RunOnce(ctx context.Context) (Stats, error) {
 			break
 		}
 		errs = append(errs, w.processAll(ctx, items)...)
-		if len(items) < k || k < w.opts.Batch {
+		if len(items) < k || k < wave {
 			break
 		}
 	}
@@ -169,6 +176,13 @@ func (w *Worker) processAll(ctx context.Context, items []claimed) []error {
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
+			defer func() {
+				// Pertahanan berlapis (review security T3, S5): panic satu keluhan tidak mematikan layanan; sewanya
+				// kedaluwarsa dan batas percobaan saat klaim mencegah perulangan tanpa akhir.
+				if p := recover(); p != nil {
+					w.logger(ctx).ErrorContext(ctx, "complaint worker panic", "complaint_id", it.id, "panic", fmt.Sprint(p))
+				}
+			}()
 			if err := w.process(ctx, it); err != nil {
 				mu.Lock()
 				errs = append(errs, err)
@@ -185,7 +199,7 @@ func (w *Worker) claim(ctx context.Context, n int) ([]claimed, error) {
 		WITH picked AS (
 			SELECT id FROM complaints
 			WHERE status = 'RECEIVED' AND next_attempt_at <= now() AND (lease_until IS NULL OR lease_until < now())
-			ORDER BY created_at LIMIT $1 FOR UPDATE SKIP LOCKED)
+			ORDER BY next_attempt_at, created_at LIMIT $1 FOR UPDATE SKIP LOCKED)
 		UPDATE complaints c SET lease_token = gen_random_uuid(), lease_until = now() + make_interval(secs => $2),
 			attempts = c.attempts + 1, updated_at = now()
 		FROM picked p, orders o
@@ -214,31 +228,59 @@ type outcome struct {
 }
 
 func (w *Worker) process(ctx context.Context, it claimed) error {
-	if !w.breaker.allow() {
-		return w.release(ctx, it) // circuit terbuka: lepas tanpa memakai percobaan
+	wctx, cancel := writeCtx(ctx)
+	defer cancel()
+	if it.attempts > maxAttempts { // sudah diklaim melebihi batas (mis. crash berulang): triase tanpa memanggil model
+		return w.finish(wctx, it, Completion{}, outcome{status: StatusTriage, reason: ReasonProviderFailed, result: "provider_failed"}, "")
+	}
+	tk, ok := w.breaker.allow()
+	if !ok {
+		return w.release(wctx, it) // circuit terbuka: lepas tanpa memakai percobaan
 	}
 	comp, err := w.cls.Classify(ctx, MaskForModel(it.message, it.cust))
+	if ctx.Err() != nil {
+		// Shutdown di tengah panggilan: bukan kegagalan penyedia; lepas sewa dan kembalikan percobaan (P1).
+		return w.release(wctx, it)
+	}
+	w.spend(comp) // biaya/token dicatat segera: panggilan sudah dibayar walau tulisan gagal atau sewa hilang (S6)
+	if err != nil {
+		w.breaker.fail(tk)
+		class := ErrorClass(err)
+		w.errorsBy.WithLabelValues(class).Inc()
+		return w.retryOrFail(wctx, it, comp, class)
+	}
+	r, perr := ParseOutput(comp.Content)
 	var oc outcome
 	switch {
-	case err != nil:
-		w.breaker.fail()
-		return w.retryOrFail(ctx, it, comp)
+	case errors.Is(perr, ErrEmptyOutput):
+		w.breaker.fail(tk)
+		w.errorsBy.WithLabelValues("empty").Inc()
+		return w.retryOrFail(wctx, it, comp, "empty")
+	case perr != nil:
+		w.breaker.success(tk)
+		oc = outcome{status: StatusTriage, reason: ReasonInvalidOutput, result: "invalid_output"}
 	default:
-		r, perr := ParseOutput(comp.Content)
-		switch {
-		case errors.Is(perr, ErrEmptyOutput):
-			w.breaker.fail()
-			return w.retryOrFail(ctx, it, comp)
-		case perr != nil:
-			w.breaker.success()
-			oc = outcome{status: StatusTriage, reason: ReasonInvalidOutput, result: "invalid_output"}
-		default:
-			w.breaker.success()
-			st, reason := Decide(r, it.cust)
-			oc = outcome{status: st, reason: reason, r: r, result: resultLabel(st, reason)}
-		}
+		w.breaker.success(tk)
+		st, reason := Decide(r, it.cust)
+		oc = outcome{status: st, reason: reason, r: r, result: resultLabel(st, reason)}
 	}
-	return w.finish(ctx, it, comp, oc)
+	return w.finish(wctx, it, comp, oc, "")
+}
+
+// writeCtx: penulisan balik tetap berjalan saat ctx worker dibatalkan (shutdown), dengan batas waktu pendek (P1).
+func writeCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+}
+
+// spend mencatat token, latency, dan perkiraan biaya satu panggilan.
+func (w *Worker) spend(comp Completion) {
+	w.tokens.WithLabelValues("input").Add(float64(comp.Usage.Input))
+	w.tokens.WithLabelValues("output").Add(float64(comp.Usage.Output))
+	w.tokens.WithLabelValues("cache_hit").Add(float64(comp.Usage.CacheHit))
+	if comp.Latency > 0 {
+		w.latency.Observe(comp.Latency.Seconds())
+	}
+	w.cost.Add(comp.Usage.CostUSD())
 }
 
 func resultLabel(status, reason string) string {
@@ -255,9 +297,9 @@ func resultLabel(status, reason string) string {
 }
 
 // retryOrFail: gagal sementara → jadwal ulang dengan backoff dan sewa dilepas; percobaan ke-3 → triase.
-func (w *Worker) retryOrFail(ctx context.Context, it claimed, comp Completion) error {
+func (w *Worker) retryOrFail(ctx context.Context, it claimed, comp Completion, errClass string) error {
 	if it.attempts >= maxAttempts {
-		return w.finish(ctx, it, comp, outcome{status: StatusTriage, reason: ReasonProviderFailed, result: "provider_failed"})
+		return w.finish(ctx, it, comp, outcome{status: StatusTriage, reason: ReasonProviderFailed, result: "provider_failed"}, errClass)
 	}
 	backoff := backoffBase * time.Duration(math.Pow(2, float64(it.attempts-1)))
 	tag, err := w.pool.Exec(ctx, `UPDATE complaints SET next_attempt_at = now() + make_interval(secs => $3),
@@ -270,13 +312,13 @@ func (w *Worker) retryOrFail(ctx context.Context, it claimed, comp Completion) e
 		w.leaseLost(ctx, it)
 		return nil
 	}
-	w.record(ctx, it, comp, "retry", "")
+	w.record(ctx, it, comp, "retry", "", errClass)
 	w.add(func(s *Stats) { s.Retried++ })
 	return nil
 }
 
 // finish menulis status akhir hanya bila sewa masih dipegang (ADR 0004), beserta riwayat.
-func (w *Worker) finish(ctx context.Context, it claimed, comp Completion, oc outcome) error {
+func (w *Worker) finish(ctx context.Context, it claimed, comp Completion, oc outcome, errClass string) error {
 	var lost bool
 	err := pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		var cat, pri, sum, reason any
@@ -311,7 +353,7 @@ func (w *Worker) finish(ctx context.Context, it claimed, comp Completion, oc out
 		w.leaseLost(ctx, it)
 		return nil
 	}
-	w.record(ctx, it, comp, oc.result, oc.reason)
+	w.record(ctx, it, comp, oc.result, oc.reason, errClass)
 	w.add(func(s *Stats) {
 		if oc.status == StatusClassified {
 			s.Classified++
@@ -337,16 +379,9 @@ func (w *Worker) leaseLost(ctx context.Context, it claimed) {
 }
 
 // record: satu baris log per klasifikasi + metrik (A7), tanpa teks keluhan, prompt, atau respons mentah.
-func (w *Worker) record(ctx context.Context, it claimed, comp Completion, result, reason string) {
+func (w *Worker) record(ctx context.Context, it claimed, comp Completion, result, reason, errClass string) {
 	w.results.WithLabelValues(result).Inc()
-	w.tokens.WithLabelValues("input").Add(float64(comp.Usage.Input))
-	w.tokens.WithLabelValues("output").Add(float64(comp.Usage.Output))
-	w.tokens.WithLabelValues("cache_hit").Add(float64(comp.Usage.CacheHit))
-	if comp.Latency > 0 {
-		w.latency.Observe(comp.Latency.Seconds())
-	}
-	w.cost.Add(comp.Usage.CostUSD())
-	w.logger(ctx).InfoContext(ctx, "complaint classified",
+	w.logger(ctx).InfoContext(ctx, "complaint classified", "error_class", errClass,
 		"complaint_id", it.id, "trace_id", it.traceID, "model", Model, "prompt_version", PromptVersion,
 		"attempt", it.attempts, "tokens_in", comp.Usage.Input, "tokens_out", comp.Usage.Output,
 		"tokens_cache_hit", comp.Usage.CacheHit, "latency_ms", comp.Latency.Milliseconds(),

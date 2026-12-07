@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"time"
 )
@@ -28,6 +29,26 @@ const (
 
 // ErrTransient menandai kegagalan sementara (429/5xx/timeout/jaringan/konten kosong/terpotong) → dijadwalkan ulang.
 var ErrTransient = errors.New("kegagalan sementara penyedia")
+
+// Kelas kegagalan penyedia (label metrik dan field log, review security T3 P4): http_4xx (mis. kunci dicabut),
+// http_429, http_5xx, timeout, network, bad_format, truncated.
+type ProviderError struct{ Class, Detail string }
+
+func (e *ProviderError) Error() string { return "penyedia: " + e.Class + ": " + e.Detail }
+
+// Unwrap: semua kegagalan penyedia dijadwalkan ulang (keluhan tidak boleh hilang; berakhir triase setelah 3).
+func (e *ProviderError) Unwrap() error { return ErrTransient }
+
+// ErrorClass mengembalikan kelas kegagalan penyedia, atau "" bila bukan kegagalan penyedia.
+func ErrorClass(err error) string {
+	var pe *ProviderError
+	if errors.As(err, &pe) {
+		return pe.Class
+	}
+	return ""
+}
+
+func providerErr(class, detail string) error { return &ProviderError{Class: class, Detail: detail} }
 
 // IsTransient melaporkan apakah err kegagalan sementara.
 func IsTransient(err error) bool { return errors.Is(err, ErrTransient) }
@@ -68,8 +89,20 @@ func NewDeepSeek(url, key string, timeout time.Duration) *DeepSeek {
 	if timeout <= 0 {
 		timeout = callTimeout
 	}
+	// Transport eksplisit (review security T3 S7): tanpa proxy dari environment (proxy TLS-intercepting tidak melihat
+	// header kunci), batas koneksi per host, timeout dial/TLS.
+	tr := &http.Transport{
+		Proxy:               nil,
+		DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		TLSHandshakeTimeout: 5 * time.Second,
+		MaxConnsPerHost:     8,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     90 * time.Second,
+		ForceAttemptHTTP2:   true,
+	}
 	return &DeepSeek{url: url, key: key, http: &http.Client{
 		Timeout:       timeout,
+		Transport:     tr,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
@@ -112,36 +145,50 @@ func (d *DeepSeek) Classify(ctx context.Context, masked string) (Completion, err
 	began := time.Now()
 	resp, err := d.http.Do(req)
 	if err != nil {
-		return Completion{}, fmt.Errorf("%w: %v", ErrTransient, redactErr(err))
+		if ctx.Err() != nil {
+			return Completion{}, ctx.Err() // pembatalan (shutdown), bukan kegagalan penyedia
+		}
+		return Completion{}, transportErr(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes+1))
 	if err != nil {
-		return Completion{}, fmt.Errorf("%w: baca respons: %v", ErrTransient, err)
+		return Completion{}, providerErr("network", "baca respons")
 	}
-	c := Completion{Latency: time.Since(began)}
-	if resp.StatusCode != http.StatusOK {
-		// 429/5xx sementara; 4xx lain (kunci salah, permintaan ditolak) juga dijadwalkan ulang lalu berakhir triase,
-		// karena keluhan tidak boleh hilang; penyebabnya terlihat di log dan metrik.
-		return c, fmt.Errorf("%w: HTTP %d", ErrTransient, resp.StatusCode)
+	return parseResponse(resp.StatusCode, raw, Completion{Latency: time.Since(began)})
+}
+
+// parseResponse memetakan status dan body ke Completion atau kelas kegagalan penyedia.
+func parseResponse(status int, raw []byte, c Completion) (Completion, error) {
+	switch {
+	case status == http.StatusTooManyRequests:
+		return c, providerErr("http_429", "rate limit penyedia")
+	case status >= 500:
+		return c, providerErr("http_5xx", fmt.Sprintf("HTTP %d", status))
+	case status != http.StatusOK:
+		// 4xx lain (mis. 401 kunci dicabut, 3xx redirect yang tidak diikuti) juga dijadwalkan ulang lalu berakhir
+		// triase, karena keluhan tidak boleh hilang; kelasnya terlihat di log dan metrik untuk alert.
+		return c, providerErr("http_4xx", fmt.Sprintf("HTTP %d", status))
+	case len(raw) > maxRespBytes:
+		return c, providerErr("bad_format", "respons melebihi 64 KiB")
 	}
 	var cr chatResponse
 	if err := json.Unmarshal(raw, &cr); err != nil || len(cr.Choices) == 0 {
-		return c, fmt.Errorf("%w: respons bukan format chat", ErrTransient)
+		return c, providerErr("bad_format", "respons bukan format chat")
 	}
 	c.Content, c.FinishReason = cr.Choices[0].Message.Content, cr.Choices[0].FinishReason
 	c.Usage = Usage{Input: cr.Usage.PromptTokens, Output: cr.Usage.CompletionTokens, CacheHit: cr.Usage.CacheHitTokens}
 	if c.FinishReason == "length" {
-		return c, fmt.Errorf("%w: keluaran terpotong (finish_reason=length)", ErrTransient)
+		return c, providerErr("truncated", "finish_reason=length")
 	}
 	return c, nil
 }
 
-// redactErr: error transport bisa memuat URL; kunci tidak pernah di URL, jadi cukup tipe + pesan pendek.
-func redactErr(err error) string {
+// transportErr: kelas timeout/network tanpa pesan mentah (bisa memuat URL; kunci tidak pernah di URL).
+func transportErr(err error) error {
 	var ue interface{ Timeout() bool }
 	if errors.As(err, &ue) && ue.Timeout() {
-		return "timeout"
+		return providerErr("timeout", "timeout")
 	}
-	return err.Error()
+	return providerErr("network", "koneksi gagal")
 }
