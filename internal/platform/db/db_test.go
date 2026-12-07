@@ -99,21 +99,28 @@ func TestMigrate_WaitsForLockHeldLongerThanStatementTimeout(t *testing.T) {
 	if waited := time.Since(start); waited < hold-100*time.Millisecond {
 		t.Fatalf("Migrate selesai dalam %s, padahal kunci dipegang %s (tidak menunggu kunci?)", waited, hold)
 	}
+	assertPoolStatementTimeout(t, pool, "1s")
+}
+
+// assertPoolStatementTimeout memeriksa semua koneksi pool (MaxConns 10), termasuk koneksi migrasi yang kembali idle.
+func assertPoolStatementTimeout(t *testing.T, pool *pgxpool.Pool, want string) {
+	t.Helper()
+	ctx := context.Background()
 	conns := make([]*pgxpool.Conn, 0, 10)
 	defer func() {
 		for _, c := range conns {
 			c.Release()
 		}
 	}()
-	for range 10 { // semua koneksi pool, termasuk koneksi migrasi yang kembali idle
+	for range 10 {
 		c, err := pool.Acquire(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		conns = append(conns, c)
 		var v string
-		if err := c.QueryRow(ctx, "SHOW statement_timeout").Scan(&v); err != nil || v != "1s" {
-			t.Fatalf("statement_timeout koneksi pool = %q (err %v), ingin 1s", v, err)
+		if err := c.QueryRow(ctx, "SHOW statement_timeout").Scan(&v); err != nil || v != want {
+			t.Fatalf("statement_timeout koneksi pool = %q (err %v), ingin %s", v, err, want)
 		}
 	}
 }
