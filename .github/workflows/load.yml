@@ -1,4 +1,5 @@
-# TC-001-13 (AC-001-9), TC-002-30 (AC-002-15), TC-003-21 (AC-003-14): load test katalog, checkout, dan webhook pembayaran.
+# TC-001-13 (AC-001-9), TC-002-30 (AC-002-15), TC-003-21 (AC-003-14), TC-004-23 dan TC-004-31 (AC-004-13): load test
+# katalog, checkout, webhook pembayaran, dan kirim/klasifikasi keluhan (penyedia tiruan, tanpa memanggil DeepSeek).
 # Tidak berjalan di setiap PR (standar 7.2 tingkatan pipeline): terjadwal tiap malam, manual, dan pada PR yang mengubah
 # skrip load test, migrasi, atau modul di jalur beban.
 name: load
@@ -9,10 +10,17 @@ on:
     - cron: "0 19 * * *" # 02:00 WIB
   pull_request:
     paths: ["loadtest/**", ".github/workflows/load.yml", "migrations/**", "internal/catalog/**", "internal/cart/**", "internal/order/**",
-            "internal/payment/**", "internal/stock/**", "internal/idempotency/**"]
+            "internal/payment/**", "internal/stock/**", "internal/idempotency/**", "internal/complaint/**"]
 
 permissions:
   contents: read
+
+# `shell: bash` = `bash --noprofile --norc -eo pipefail`. Tanpa ini, step memakai `bash -e` tanpa pipefail sehingga
+# `k6 run … | tee` selalu keluar 0 dan ambang k6 yang dilanggar tidak pernah menggagalkan job (review T5, berlaku
+# sejak fitur 001).
+defaults:
+  run:
+    shell: bash
 
 env:
   K6_VERSION: v2.4.0
@@ -20,7 +28,7 @@ env:
 jobs:
   k6:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:17-alpine
@@ -42,8 +50,15 @@ jobs:
           FAKEPAY_WEBHOOK_SECRET="$(openssl rand -hex 32)"
           echo "::add-mask::$FAKEPAY_WEBHOOK_SECRET"
           echo "FAKEPAY_WEBHOOK_SECRET=$FAKEPAY_WEBHOOK_SECRET" >> "$GITHUB_ENV"
-          # Klasifikasi keluhan dimatikan (kill switch) sampai load test fitur 004 menyiapkan penyedia tiruan (T5).
-          COMPLAINT_CLASSIFIER_ENABLED=false FAKEPAY_WEBHOOK_SECRET="$FAKEPAY_WEBHOOK_SECRET" HTTP_ADDR=127.0.0.1:8080 LOG_LEVEL=warn ./bin/api > api.log 2>&1 &
+          # Klasifikasi keluhan memakai penyedia tiruan di loopback (latency 500 ms = sehat, TC-004-31). DEEPSEEK_API_URL
+          # hanya diterima di APP_ENV dev/test; kunci sintetis dibuat per run (tidak pernah ke DeepSeek).
+          go build -o bin/fakeprovider ./loadtest/fakeprovider
+          FAKE_ADDR=127.0.0.1:9090 FAKE_LATENCY=500ms ./bin/fakeprovider > fakeprovider.log 2>&1 &
+          curl -s -o /dev/null --retry 20 --retry-connrefused --retry-delay 1 -X POST http://127.0.0.1:9090/chat/completions
+          FAKE_KEY="$(openssl rand -hex 16)"
+          echo "::add-mask::$FAKE_KEY"
+          APP_ENV=test DEEPSEEK_API_URL=http://127.0.0.1:9090/chat/completions DEEPSEEK_API_KEY="$FAKE_KEY" \
+            FAKEPAY_WEBHOOK_SECRET="$FAKEPAY_WEBHOOK_SECRET" HTTP_ADDR=127.0.0.1:8080 LOG_LEVEL=warn ./bin/api > api.log 2>&1 &
           curl -sf --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/readyz
       - name: seed 1.000 produk sintetis
         run: psql -h localhost -U pilot -d pilot_load -q -v ON_ERROR_STOP=1 -f loadtest/seed.sql
@@ -76,6 +91,31 @@ jobs:
           psql -h localhost -U pilot -d pilot_load -tAc "SELECT count(*) FROM stock WHERE reserved > on_hand OR reserved < 0" | tee oversell.txt
           test "$(cat oversell.txt)" = "0"
           echo "order dibuat: $(psql -h localhost -U pilot -d pilot_load -tAc 'SELECT count(*) FROM orders')" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: seed 1.620 order sintetis untuk keluhan
+        run: psql -h localhost -U pilot -d pilot_load -q -v ON_ERROR_STOP=1 -f loadtest/seed-complaints.sql
+      - name: load test kirim keluhan 20/detik × 60 s (TC-004-23)
+        run: BASE_URL=http://127.0.0.1:8080 PHASE=submit k6 run --no-color loadtest/complaint.js | tee -a k6.txt
+      - name: keluhan beban terklasifikasi semua (penyedia tiruan sehat)
+        run: |
+          out=$(loadtest/complaint-metrics.sh 0 1199 300)
+          read -r total classified triage pending p95 tput <<< "$out"
+          echo "kirim: $total keluhan, CLASSIFIED $classified, PERLU_TRIASE $triage, RECEIVED $pending, throughput antrean $tput/s" | tee -a "$GITHUB_STEP_SUMMARY"
+          # k6 constant-arrival-rate bisa memulai sedikit kurang dari 1.200 iterasi (lihat invarian webhook).
+          test "$total" -ge 1190 && test "$classified" = "$total"
+      - name: latensi klasifikasi 2/detik × 60 s, p95 ≤ 30 s sejak kirim (TC-004-31)
+        run: |
+          BASE_URL=http://127.0.0.1:8080 PHASE=steady k6 run --no-color loadtest/complaint.js | tee -a k6.txt
+          out=$(loadtest/complaint-metrics.sh 1200 1319 120)
+          read -r total classified triage pending p95 tput <<< "$out"
+          echo "steady: $total keluhan, CLASSIFIED $classified, p95 latensi klasifikasi ${p95} s (≤ 30)" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$total" -ge 115 && test "$classified" = "$total" && awk -v v="$p95" 'BEGIN { exit !(v >= 0 && v <= 30) }'
+      - name: throughput worker 300 keluhan sekaligus, ≥ 5/detik (TC-004-31)
+        run: |
+          BASE_URL=http://127.0.0.1:8080 PHASE=burst k6 run --no-color loadtest/complaint.js | tee -a k6.txt
+          out=$(loadtest/complaint-metrics.sh 1320 1619 180)
+          read -r total classified triage pending p95 tput <<< "$out"
+          echo "burst: $total keluhan, CLASSIFIED $classified, throughput ${tput}/s (≥ 5; termasuk jeda polling ≤ 5 s), p95 ${p95} s" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$total" = "300" && test "$classified" = "300" && awk -v v="$tput" 'BEGIN { exit !(v >= 5) }'
       - name: memori dan goroutine setelah beban
         if: always()
         run: |
