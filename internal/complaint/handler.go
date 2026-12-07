@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -122,8 +123,12 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 			break
 		}
 	}
-	if result == "rate_limited" {
-		w.Header().Set("Retry-After", "3600")
+	var rl *RateLimitedError
+	switch {
+	case errors.As(err, &rl):
+		w.Header().Set("Retry-After", strconv.Itoa(rl.RetryAfter))
+	case errors.Is(err, ErrUnavailable):
+		w.Header().Set("Retry-After", "1") // kunci sibuk: aman diulang dengan key yang sama
 	}
 	h.received.WithLabelValues(result).Inc()
 	httpx.WriteError(w, r, mapped)

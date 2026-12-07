@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -33,6 +35,14 @@ var (
 	ErrUnavailable    = errors.New("menunggu kunci melebihi batas waktu")
 )
 
+// RateLimitedError: batas tercapai; RetryAfter = detik sampai keluhan tertua di jendela 24 jam kedaluwarsa.
+type RateLimitedError struct{ RetryAfter int }
+
+func (e *RateLimitedError) Error() string { return ErrRateLimited.Error() }
+
+// Unwrap membuat errors.Is(err, ErrRateLimited) bernilai true.
+func (e *RateLimitedError) Unwrap() error { return ErrRateLimited }
+
 // Complaint adalah keluhan yang diterima (tanpa teks; teks tidak pernah keluar dari layanan lewat respons).
 type Complaint struct {
 	ID        string
@@ -58,13 +68,14 @@ func NewService(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
 
 var dummyHash = cart.HashToken("order-tidak-ada")
 
-// ValidMessage: 10–2.000 karakter, tanpa karakter kontrol selain baris baru dan tab (NUL ditolak PostgreSQL).
+// ValidMessage: 10–2.000 karakter (minimal 10 karakter selain whitespace di tepi, review security T2 S2), tanpa
+// karakter kontrol selain baris baru dan tab (NUL ditolak PostgreSQL).
 func ValidMessage(m string) bool {
 	if !utf8.ValidString(m) {
 		return false
 	}
 	n := utf8.RuneCountInString(m)
-	if n < minMessageRunes || n > maxMessageRunes {
+	if n > maxMessageRunes || utf8.RuneCountInString(strings.TrimSpace(m)) < minMessageRunes {
 		return false
 	}
 	for _, r := range m {
@@ -94,7 +105,9 @@ func (s *Service) Submit(ctx context.Context, rawOrderID, token, key, message, t
 		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '500ms'"); err != nil {
 			return fmt.Errorf("lock_timeout: %w", err)
 		}
-		replay, replayed, err := idempotency.Claim(ctx, tx, cartID, key, submitHash(orderID, message))
+		// Hash dari teks yang SUDAH disamarkan: hash tanpa kunci atas nomor kartu asli bisa dibalik dengan menebak
+		// sisa digit (review security T2, B1). Konsekuensi: pesan yang hanya beda nomor kartu, key sama → replay.
+		replay, replayed, err := idempotency.Claim(ctx, tx, cartID, key, submitHash(orderID, stored))
 		if err != nil {
 			return err
 		}
@@ -118,13 +131,17 @@ func insertComplaint(ctx context.Context, tx pgx.Tx, orderID, message, traceID s
 	if _, err := tx.Exec(ctx, "SELECT 1 FROM orders WHERE id = $1::uuid FOR NO KEY UPDATE", orderID); err != nil {
 		return SubmitResult{}, fmt.Errorf("kunci order: %w", err)
 	}
-	var recent int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM complaints WHERE order_id = $1::uuid AND created_at > now() - interval '24 hours'`,
-		orderID).Scan(&recent); err != nil {
+	var (
+		recent   int
+		waitSecs float64
+	)
+	if err := tx.QueryRow(ctx, `SELECT count(*), coalesce(extract(epoch FROM min(created_at) + interval '24 hours' - now()), 0)
+		FROM complaints WHERE order_id = $1::uuid AND created_at > now() - interval '24 hours'`,
+		orderID).Scan(&recent, &waitSecs); err != nil {
 		return SubmitResult{}, fmt.Errorf("hitung keluhan: %w", err)
 	}
 	if recent >= MaxPerOrderPerDay {
-		return SubmitResult{}, ErrRateLimited
+		return SubmitResult{}, &RateLimitedError{RetryAfter: max(int(math.Ceil(waitSecs)), 1)}
 	}
 	c := Complaint{OrderID: orderID, Status: StatusReceived}
 	if err := tx.QueryRow(ctx, `INSERT INTO complaints (order_id, message, trace_id) VALUES ($1::uuid, $2, NULLIF($3, ''))
@@ -160,7 +177,7 @@ func (s *Service) authorize(ctx context.Context, rawID, token string) (orderID, 
 	return orderID, cartID, nil
 }
 
-// submitHash: operasi + order + isi (teks asli) masuk ke hash; yang disimpan hanya SHA-256.
+// submitHash: operasi + order + isi yang sudah disamarkan masuk ke hash; yang disimpan hanya SHA-256.
 func submitHash(orderID, message string) []byte {
 	h := sha256.Sum256([]byte("complaint.create\x00" + orderID + "\x00" + message))
 	return h[:]
