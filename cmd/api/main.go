@@ -22,6 +22,7 @@ import (
 
 	"github.com/yswijaya0106/pilot-project/internal/cart"
 	"github.com/yswijaya0106/pilot-project/internal/catalog"
+	"github.com/yswijaya0106/pilot-project/internal/complaint"
 	"github.com/yswijaya0106/pilot-project/internal/order"
 	"github.com/yswijaya0106/pilot-project/internal/payment"
 	"github.com/yswijaya0106/pilot-project/internal/platform/config"
@@ -56,6 +57,7 @@ func newHandler(log *slog.Logger, pool *pgxpool.Pool, webhookSecret string, reg 
 	cart.NewHandler(carts).Register(mux)
 	order.NewHandler(order.NewService(pool, carts), reg).Register(mux)
 	payment.NewHandler(payment.NewService(pool), payment.NewVerifier(webhookSecret, time.Now), reg).Register(mux)
+	complaint.NewHandler(complaint.NewService(pool), reg).Register(mux)
 	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
 	return httpx.Chain(mux, httpx.Options{Logger: log, Timeout: requestTimeout, Registry: reg})
 }
