@@ -109,6 +109,9 @@ func TestRun_ServesAndShutsDownGracefully(t *testing.T) {
 // checkJobLifecycle: job kedaluwarsa dimulai, dan berhenti sebelum server (dan pool DB) ditutup (ADR 0003).
 func checkJobLifecycle(t *testing.T, logs string) {
 	t.Helper()
+	if c, s := strings.Index(logs, `"msg":"complaint worker started"`), strings.Index(logs, `"msg":"complaint worker stopped"`); c < 0 || s < 0 || s > strings.Index(logs, `"msg":"server stopped"`) {
+		t.Errorf("siklus hidup worker keluhan salah (TC-004-26): %s", logs)
+	}
 	started := strings.Index(logs, `"msg":"expiry job started"`)
 	stopped := strings.Index(logs, `"msg":"expiry job stopped"`)
 	server := strings.Index(logs, `"msg":"server stopped"`)
@@ -187,4 +190,23 @@ func postEmpty(t *testing.T, client *http.Client, url string) int {
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode
+}
+
+// TC-004-25/26: kill switch klasifikasi → worker tidak dimulai, layanan tetap melayani (tanpa kunci DeepSeek).
+func TestRun_ComplaintClassifierKillSwitch(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var logs bytes.Buffer
+	addr, done := startServer(t, ctx, &logs, "COMPLAINT_CLASSIFIER_ENABLED", "false", "DEEPSEEK_API_KEY", "")
+	client := &http.Client{Timeout: 2 * time.Second}
+	if code := get(t, client, "http://"+addr+"/healthz"); code != http.StatusOK {
+		t.Fatalf("GET /healthz = %d", code)
+	}
+	client.CloseIdleConnections()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), `"msg":"complaint worker disabled"`) || strings.Contains(logs.String(), `"msg":"complaint worker started"`) {
+		t.Fatalf("kill switch tidak berlaku: %s", logs.String())
+	}
 }
