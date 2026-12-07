@@ -12,6 +12,9 @@ import (
 // validSecret sintetis (≥ 32 byte) dipakai env() kecuali test mengisi FAKEPAY_WEBHOOK_SECRET sendiri.
 var validSecret = strings.Repeat("c", 40)
 
+// validDeepSeekKey sintetis berentropi rendah (repo publik, standar 8).
+var validDeepSeekKey = strings.Repeat("d", 40)
+
 func env(m map[string]string) func(string) string {
 	return func(k string) string {
 		if v, ok := m[k]; ok {
@@ -19,6 +22,9 @@ func env(m map[string]string) func(string) string {
 		}
 		if k == "FAKEPAY_WEBHOOK_SECRET" {
 			return validSecret
+		}
+		if k == "DEEPSEEK_API_KEY" {
+			return validDeepSeekKey
 		}
 		return ""
 	}
@@ -29,7 +35,7 @@ func TestLoad_Defaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	want := Config{Name: "pilot-order", Env: "dev", HTTPAddr: ":8080", LogLevel: "info", ShutdownTimeout: 10 * time.Second, DBMaxConns: 10, WebhookSecret: validSecret, ExpiryJobEnabled: true}
+	want := Config{Name: "pilot-order", Env: "dev", HTTPAddr: ":8080", LogLevel: "info", ShutdownTimeout: 10 * time.Second, DBMaxConns: 10, WebhookSecret: validSecret, ExpiryJobEnabled: true, ComplaintClassifierEnabled: true, DeepSeekAPIKey: validDeepSeekKey}
 	if cfg != want {
 		t.Fatalf("Load() = %+v, want %+v", cfg, want)
 	}
@@ -129,5 +135,64 @@ func TestLoad_ExpiryJobKillSwitch(t *testing.T) {
 		if err != nil || cfg.ExpiryJobEnabled != want {
 			t.Errorf("EXPIRY_JOB_ENABLED=%q: %v, %v", v, cfg.ExpiryJobEnabled, err)
 		}
+	}
+}
+
+// TC-004-25: kunci DeepSeek wajib bila klasifikasi aktif; kill switch menghapus kewajiban; override URL hanya dev/test.
+func TestTC004_25_ClassifierConfig(t *testing.T) {
+	if _, err := Load(env(map[string]string{"DEEPSEEK_API_KEY": ""})); err == nil || !strings.Contains(err.Error(), "DEEPSEEK_API_KEY") {
+		t.Fatalf("tanpa kunci (aktif): err = %v", err)
+	}
+	cfg, err := Load(env(map[string]string{"DEEPSEEK_API_KEY": "", "COMPLAINT_CLASSIFIER_ENABLED": "false"}))
+	if err != nil || cfg.ComplaintClassifierEnabled {
+		t.Fatalf("kill switch: %+v, %v", cfg.ComplaintClassifierEnabled, err)
+	}
+	if _, err := Load(env(map[string]string{"COMPLAINT_CLASSIFIER_ENABLED": "mati"})); err == nil {
+		t.Fatal("kill switch bukan bool diterima")
+	}
+	cfg, err = Load(env(map[string]string{"APP_ENV": "test", "DEEPSEEK_API_URL": "http://127.0.0.1:9/chat"}))
+	if err != nil || cfg.DeepSeekAPIURL != "http://127.0.0.1:9/chat" {
+		t.Fatalf("override URL di test: %q, %v", cfg.DeepSeekAPIURL, err)
+	}
+	checkURLOverrideRejected(t)
+	checkKeyNeverPrinted(t, cfg)
+}
+
+func checkKeyNeverPrinted(t *testing.T, cfg Config) {
+	t.Helper()
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("start", "config", cfg)
+	if strings.Contains(buf.String(), validDeepSeekKey) || strings.Contains(fmt.Sprint(cfg), validDeepSeekKey) {
+		t.Fatalf("kunci DeepSeek tercetak: %s", buf.String())
+	}
+}
+
+func checkURLOverrideRejected(t *testing.T) {
+	t.Helper()
+	for _, e := range []string{"staging", "production"} {
+		if _, err := Load(env(map[string]string{"APP_ENV": e, "DEEPSEEK_API_URL": "https://evil.example.test/chat"})); err == nil {
+			t.Errorf("override URL diterima di %s", e)
+		}
+	}
+}
+
+// Review security T1 (P5, S5): override URL hanya loopback (tidak bergantung pada default APP_ENV); URL dan kunci divalidasi.
+func TestReviewP5_URLOverrideLoopbackOnly(t *testing.T) {
+	for _, u := range []string{"https://evil.example.test/chat", "http://user:pw@127.0.0.1:9/chat", "ftp://127.0.0.1/x", "http://"} {
+		if _, err := Load(env(map[string]string{"DEEPSEEK_API_URL": u})); err == nil {
+			t.Errorf("override %q diterima (APP_ENV default)", u)
+		}
+	}
+	for _, u := range []string{"http://127.0.0.1:9/chat", "http://localhost:8099/v1/chat", "http://[::1]:9/chat"} {
+		if _, err := Load(env(map[string]string{"DEEPSEEK_API_URL": u})); err != nil {
+			t.Errorf("override loopback %q ditolak: %v", u, err)
+		}
+	}
+	cfg, err := Load(env(map[string]string{"DEEPSEEK_API_KEY": validDeepSeekKey + "\n"}))
+	if err != nil || cfg.DeepSeekAPIKey != validDeepSeekKey {
+		t.Fatalf("kunci tidak di-trim: %v", err)
+	}
+	if _, err := Load(env(map[string]string{"DEEPSEEK_API_KEY": "pendek-sekali"})); err == nil || strings.Contains(err.Error(), "pendek-sekali") {
+		t.Fatalf("kunci pendek: err = %v", err)
 	}
 }

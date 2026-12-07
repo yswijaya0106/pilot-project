@@ -20,6 +20,7 @@ func TestHTTPStatus(t *testing.T) {
 		OutOfStock:           http.StatusConflict,
 		RequestInProgress:    http.StatusConflict,
 		IdempotencyKeyReused: http.StatusUnprocessableEntity,
+		RateLimited:          http.StatusTooManyRequests,
 		OrderNotPayable:      http.StatusConflict,
 		PaymentInProgress:    http.StatusConflict,
 		InvalidSignature:     http.StatusUnauthorized,

@@ -34,7 +34,7 @@ func TestHealthzRejectsOtherMethods(t *testing.T) {
 func startServer(t *testing.T, ctx context.Context, logs *bytes.Buffer, extra ...string) (string, <-chan error) {
 	t.Helper()
 	dbURL := dbtest.URL(t)
-	vars := map[string]string{"HTTP_ADDR": "127.0.0.1:0", "SHUTDOWN_TIMEOUT": "2s", "DATABASE_URL": dbURL, "FAKEPAY_WEBHOOK_SECRET": testWebhookSecret}
+	vars := map[string]string{"HTTP_ADDR": "127.0.0.1:0", "SHUTDOWN_TIMEOUT": "2s", "DATABASE_URL": dbURL, "FAKEPAY_WEBHOOK_SECRET": testWebhookSecret, "DEEPSEEK_API_KEY": testDeepSeekKey}
 	for i := 0; i+1 < len(extra); i += 2 {
 		vars[extra[i]] = extra[i+1]
 	}
@@ -144,7 +144,7 @@ func TestRun_FailsFastWithoutUsableDatabase(t *testing.T) {
 	for name, url := range cases {
 		t.Run(name, func(t *testing.T) {
 			getenv := func(k string) string {
-				return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "DATABASE_URL": url, "FAKEPAY_WEBHOOK_SECRET": testWebhookSecret}[k]
+				return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "DATABASE_URL": url, "FAKEPAY_WEBHOOK_SECRET": testWebhookSecret, "DEEPSEEK_API_KEY": testDeepSeekKey}[k]
 			}
 			done := make(chan error, 1)
 			go func() { done <- run(context.Background(), getenv, io.Discard, nil) }()
@@ -163,11 +163,14 @@ func TestRun_FailsFastWithoutUsableDatabase(t *testing.T) {
 // testWebhookSecret sintetis (repo publik).
 var testWebhookSecret = strings.Repeat("m", 40)
 
+// testDeepSeekKey sintetis berentropi rendah.
+var testDeepSeekKey = strings.Repeat("k", 40)
+
 // TC-003-26: layanan tidak start tanpa rahasia webhook; pesan tidak memuat nilai rahasia.
 func TestTC003_26_RunFailsWithoutWebhookSecret(t *testing.T) {
 	for name, secret := range map[string]string{"kosong": "", "pendek": strings.Repeat("p", 31)} {
 		getenv := func(k string) string {
-			return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "DATABASE_URL": "postgres://u@127.0.0.1:1/x", "FAKEPAY_WEBHOOK_SECRET": secret}[k]
+			return map[string]string{"HTTP_ADDR": "127.0.0.1:0", "DATABASE_URL": "postgres://u@127.0.0.1:1/x", "FAKEPAY_WEBHOOK_SECRET": secret, "DEEPSEEK_API_KEY": testDeepSeekKey}[k]
 		}
 		err := run(context.Background(), getenv, io.Discard, nil)
 		if err == nil || !strings.Contains(err.Error(), "FAKEPAY_WEBHOOK_SECRET") || (secret != "" && strings.Contains(err.Error(), secret)) {

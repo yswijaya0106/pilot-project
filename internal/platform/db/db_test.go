@@ -384,3 +384,35 @@ func TestMigration0005_WebhookAmount(t *testing.T) {
 	}
 	checkViolation(t, pool, "amount negatif", "INSERT INTO webhook_events (event_id, result, amount, currency) VALUES ('evt-b', 'MISMATCH', -1, 'IDR')")
 }
+
+// Migrasi 0006 (spec 004): batasan keluhan dan riwayat append-only (TC-004-22).
+func TestMigration0006_ComplaintConstraints(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	var cartID, orderID, cid string
+	mustScan(t, pool.QueryRow(ctx, `INSERT INTO carts (token_hash) VALUES (sha256('t6')) RETURNING id`), &cartID)
+	mustScan(t, pool.QueryRow(ctx, `INSERT INTO orders (cart_id, total_amount, customer_name, customer_email, customer_phone, shipping_address, expires_at)
+		VALUES ($1, 1000, 'Budi Uji', 'budi.uji@example.test', '+6281200000001', 'Jl. Contoh No. 1, Jakarta', now()) RETURNING id`, cartID), &orderID)
+	mustScan(t, pool.QueryRow(ctx, `INSERT INTO complaints (order_id, message, trace_id) VALUES ($1, 'paket belum sampai', 'trace-1') RETURNING id`, orderID), &cid)
+	checkViolation(t, pool, "pesan terlalu pendek", "INSERT INTO complaints (order_id, message) VALUES ('"+orderID+"', 'pendek')")
+	checkViolation(t, pool, "status tidak dikenal", "UPDATE complaints SET status = 'SELESAI' WHERE id = '"+cid+"'")
+	checkViolation(t, pool, "CLASSIFIED tanpa hasil", "UPDATE complaints SET status = 'CLASSIFIED' WHERE id = '"+cid+"'")
+	checkViolation(t, pool, "PERLU_TRIASE tanpa alasan", "UPDATE complaints SET status = 'PERLU_TRIASE' WHERE id = '"+cid+"'")
+	checkViolation(t, pool, "kategori tidak dikenal", "UPDATE complaints SET status = 'CLASSIFIED', category = 'PENIPUAN', priority = 'TINGGI', confidence = 0.9, summary = 'x' WHERE id = '"+cid+"'")
+	checkViolation(t, pool, "keyakinan > 1", "UPDATE complaints SET status = 'CLASSIFIED', category = 'PEMBAYARAN', priority = 'TINGGI', confidence = 1.5, summary = 'x' WHERE id = '"+cid+"'")
+	if _, err := pool.Exec(ctx, `UPDATE complaints SET status = 'CLASSIFIED', category = 'PEMBAYARAN', priority = 'TINGGI', confidence = 0.9, summary = 'ringkas' WHERE id = $1`, cid); err != nil {
+		t.Fatalf("CLASSIFIED lengkap ditolak: %v", err)
+	}
+	// Review security T1 (P4): invarian status ↔ hasil dan pasangan sewa dijaga database.
+	checkViolation(t, pool, "triase dengan hasil", "UPDATE complaints SET status = 'PERLU_TRIASE', triage_reason = 'PII_IN_OUTPUT' WHERE id = '"+cid+"'")
+	checkViolation(t, pool, "CLASSIFIED dengan alasan triase", "UPDATE complaints SET triage_reason = 'LOW_CONFIDENCE' WHERE id = '"+cid+"'")
+	checkViolation(t, pool, "sewa setengah", "UPDATE complaints SET lease_token = gen_random_uuid() WHERE id = '"+cid+"'")
+	if _, err := pool.Exec(ctx, `INSERT INTO complaint_status_history (complaint_id, from_status, to_status, reason) VALUES ($1, 'RECEIVED', 'CLASSIFIED', 'classified')`, cid); err != nil {
+		t.Fatalf("riwayat: %v", err)
+	}
+	for _, q := range []string{"UPDATE complaint_status_history SET reason = 'x'", "DELETE FROM complaint_status_history"} {
+		if _, err := pool.Exec(ctx, q); err == nil {
+			t.Errorf("riwayat bisa diubah: %s", q)
+		}
+	}
+}
