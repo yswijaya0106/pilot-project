@@ -114,13 +114,13 @@ func TestReviewS1_RetryAfterReflectsWindow(t *testing.T) {
 			t.Fatalf("awal: %d", r.Code)
 		}
 	}
-	if _, err := e.pool.Exec(context.Background(), "UPDATE complaints SET created_at = now() - interval '23 hours'"); err != nil {
+	if _, err := e.pool.Exec(context.Background(), "UPDATE complaints SET created_at = now() - interval '22 hours'"); err != nil {
 		t.Fatal(err)
 	}
 	r := e.submit(p, "cmp-win-0099", msg)
 	sec, err := strconv.Atoi(r.Header().Get("Retry-After"))
-	if r.Code != 429 || err != nil || sec < 3000 || sec > 3700 { // ± 1 jam tersisa
-		t.Fatalf("Retry-After = %q (status %d), ingin ± 3600 detik tersisa", r.Header().Get("Retry-After"), r.Code)
+	if r.Code != 429 || err != nil || sec < 7000 || sec > 7300 { // ± 2 jam tersisa (berbeda dari konstanta 3600)
+		t.Fatalf("Retry-After = %q (status %d), ingin ± 7200 detik tersisa", r.Header().Get("Retry-After"), r.Code)
 	}
 }
 
