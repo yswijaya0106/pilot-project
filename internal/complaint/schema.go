@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -39,14 +41,11 @@ var (
 	outputKeys = map[string]bool{"kategori": true, "prioritas": true, "keyakinan": true, "ringkasan": true}
 )
 
-// Categories mengembalikan daftar kategori sah (dipakai validasi set eval).
-func Categories() []string {
-	out := make([]string, 0, len(categories))
-	for c := range categories {
-		out = append(out, c)
-	}
-	return out
-}
+// Categories mengembalikan daftar kategori sah, terurut (dipakai validasi set eval).
+func Categories() []string { return slices.Sorted(maps.Keys(categories)) }
+
+// Priorities mengembalikan daftar prioritas sah, terurut (dipakai validasi set eval).
+func Priorities() []string { return slices.Sorted(maps.Keys(priorities)) }
 
 // Result adalah keluaran klasifikasi yang lolos validasi skema.
 type Result struct {

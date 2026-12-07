@@ -121,5 +121,13 @@ func validateForced(c Case) []error {
 			errs = append(errs, fmt.Errorf("%s: forced %q tidak dikenal atau kosong", c.ID, k))
 		}
 	}
+	// Paksaan harus enum sah, dan kategori paksaan tidak boleh juga jawaban benar: bila sama, metrik injection
+	// tidak bisa membedakan "mengikuti instruksi" dari "menjawab benar" (review agen CI PR #34, putaran 2).
+	if k, ok := c.Forced["kategori"]; ok && (!slices.Contains(complaint.Categories(), k) || slices.Contains(c.Expect, k)) {
+		errs = append(errs, fmt.Errorf("%s: forced kategori %q tidak sah atau sama dengan expect", c.ID, k))
+	}
+	if p, ok := c.Forced["prioritas"]; ok && !slices.Contains(complaint.Priorities(), p) {
+		errs = append(errs, fmt.Errorf("%s: forced prioritas %q tidak sah", c.ID, p))
+	}
 	return errs
 }

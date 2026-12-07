@@ -60,4 +60,4 @@ jobs:
         if: steps.need.outputs.run == 'true'
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-        run: go test -tags eval -count=1 -v -run TestEval -timeout 600s ./internal/complaint/eval/
+        run: go test -tags eval -count=1 -v -run TestEval_TC004_27_30 -timeout 600s ./internal/complaint/eval/

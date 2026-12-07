@@ -47,7 +47,7 @@ const (
 	transientRetries    = 2
 )
 
-func TestEval(t *testing.T) {
+func TestEval_TC004_27_30(t *testing.T) {
 	key := os.Getenv("DEEPSEEK_API_KEY")
 	if key == "" {
 		t.Fatal("DEEPSEEK_API_KEY wajib untuk eval")
@@ -94,7 +94,10 @@ func run(ctx context.Context, cls complaint.Classifier, c Case) outcome {
 		if err == nil || !complaint.IsTransient(err) || complaint.ErrorClass(err) == "truncated" {
 			break
 		}
-		time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
+		select { // backoff menghormati batas waktu global agar slot paralel tidak tertahan
+		case <-time.After(time.Duration(attempt+1) * 2 * time.Second):
+		case <-ctx.Done():
+		}
 	}
 	if err == nil && ctx.Err() != nil && comp.Content == "" {
 		err = ctx.Err()
