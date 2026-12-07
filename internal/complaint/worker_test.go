@@ -358,13 +358,7 @@ func TestTC004_20_LogPerClassification(t *testing.T) {
 	if _, err := w.RunOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	var lines []map[string]any
-	for _, l := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
-		var m map[string]any
-		if json.Unmarshal([]byte(l), &m) == nil && m["msg"] == "complaint classified" {
-			lines = append(lines, m)
-		}
-	}
+	lines := logLines(buf.String(), "complaint classified")
 	if len(lines) != 2 {
 		t.Fatalf("baris log klasifikasi = %d:\n%s", len(lines), buf.String())
 	}
@@ -431,5 +425,54 @@ func TestWorkerDrainsFullBatches(t *testing.T) {
 	st, err := e.worker(t, f, nil).RunOnce(context.Background())
 	if err != nil || st.Classified != 25 {
 		t.Fatalf("RunOnce = %+v, %v", st, err)
+	}
+}
+
+func logLines(logs, msg string) []map[string]any {
+	var out []map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(logs), "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(l), &m) == nil && m["msg"] == msg {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// Circuit breaker dipakai worker per panggilan: penyedia mati, 7 keluhan → hanya 5 panggilan (lalu terbuka); 2 sisanya
+// dilepas tanpa menghabiskan percobaan.
+func TestWorkerStopsCallingWhenCircuitOpens(t *testing.T) {
+	e := newEnv(t)
+	for i := range 7 {
+		p := e.placeOrder(t, fmt.Sprintf("P-%d", i))
+		e.newComplaint(t, p, fmt.Sprintf("cmp-cb-%04d", i), fmt.Sprintf("keluhan nomor %d tentang paket", i))
+	}
+	f := newFake(t, func(int, string) (int, string, string) { return 503, "", "" })
+	opts := complaint.WorkerOptions{Interval: time.Hour, Batch: 10, Parallel: 1, RatePerMinute: 600}
+	w := complaint.NewWorker(e.pool, complaint.NewDeepSeek(f.srv.URL, testKey, time.Second), prometheus.NewRegistry(), opts)
+	if _, err := w.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.calls.Load(); c != 5 {
+		t.Fatalf("panggilan = %d, ingin 5 (circuit breaker terbuka)", c)
+	}
+	if n := e.count(t, "SELECT count(*) FROM complaints WHERE attempts = 0 AND lease_token IS NULL AND status = 'RECEIVED'"); n != 2 {
+		t.Fatalf("keluhan yang tertahan breaker tanpa percobaan terpakai = %d, ingin 2", n)
+	}
+}
+
+// Batas global per menit dipakai worker: RatePerMinute 3, 5 keluhan → satu putaran mengklasifikasikan 3.
+func TestWorkerRespectsGlobalRate(t *testing.T) {
+	e := newEnv(t)
+	for i := range 5 {
+		p := e.placeOrder(t, fmt.Sprintf("P-%d", i))
+		e.newComplaint(t, p, fmt.Sprintf("cmp-rl-%04d", i), fmt.Sprintf("keluhan nomor %d tentang paket", i))
+	}
+	f := newFake(t, okReply(0.9, "ringkas"))
+	opts := complaint.WorkerOptions{Interval: time.Hour, Batch: 10, Parallel: 4, RatePerMinute: 3}
+	w := complaint.NewWorker(e.pool, complaint.NewDeepSeek(f.srv.URL, testKey, time.Second), prometheus.NewRegistry(), opts)
+	st, err := w.RunOnce(context.Background())
+	if err != nil || st.Classified != 3 || f.calls.Load() != 3 {
+		t.Fatalf("RunOnce = %+v (panggilan %d), %v", st, f.calls.Load(), err)
 	}
 }

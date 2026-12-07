@@ -82,6 +82,8 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 	reg := prometheus.NewRegistry()
 	stopJob := startExpiryJob(ctx, log, cfg, pool, reg)
 	defer stopJob() // job berhenti sebelum pool ditutup (defer berjalan terbalik)
+	stopWorker := startComplaintWorker(ctx, log, cfg, pool, reg)
+	defer stopWorker()
 
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", cfg.HTTPAddr)
@@ -116,6 +118,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 		return err
 	}
 	stopJob()
+	stopWorker()
 	log.InfoContext(shutdownCtx, "server stopped")
 	return nil
 }
@@ -172,5 +175,28 @@ func main() {
 	if err := run(ctx, os.Getenv, os.Stdout, nil); err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+}
+
+// startComplaintWorker menjalankan worker klasifikasi keluhan (ADR 0004) kecuali dimatikan lewat
+// COMPLAINT_CLASSIFIER_ENABLED=false. Fungsi stop membatalkan worker dan menunggu putaran berjalan selesai.
+func startComplaintWorker(ctx context.Context, log *slog.Logger, cfg config.Config, pool *pgxpool.Pool, reg prometheus.Registerer) func() {
+	if !cfg.ComplaintClassifierEnabled {
+		log.WarnContext(ctx, "complaint worker disabled")
+		return func() {}
+	}
+	cls := complaint.NewDeepSeek(cfg.DeepSeekAPIURL, cfg.DeepSeekAPIKey, 0)
+	w := complaint.NewWorker(pool, cls, reg, complaint.WorkerOptions{})
+	wctx, cancel := context.WithCancel(logging.WithLogger(ctx, log))
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(wctx) }()
+	log.InfoContext(ctx, "complaint worker started", "model", complaint.Model, "prompt_version", complaint.PromptVersion)
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			<-done
+			log.InfoContext(context.WithoutCancel(ctx), "complaint worker stopped")
+		})
 	}
 }

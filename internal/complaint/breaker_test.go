@@ -11,27 +11,13 @@ import (
 func TestTC004_15_CircuitBreaker(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	b := newBreaker(5, 60*time.Second, func() time.Time { return now })
-	for i := range 4 {
-		b.fail()
-		if !b.allow() {
-			t.Fatalf("terbuka setelah %d kegagalan", i+1)
-		}
-	}
-	b.fail()
-	if b.allow() {
-		t.Fatal("tidak terbuka setelah 5 kegagalan")
-	}
+	openAfterFive(t, b)
 	now = now.Add(59 * time.Second)
 	if b.allow() {
 		t.Fatal("terbuka kurang dari 60 s")
 	}
 	now = now.Add(2 * time.Second)
-	if !b.allow() {
-		t.Fatal("setengah terbuka tidak mengizinkan percobaan")
-	}
-	if b.allow() {
-		t.Fatal("setengah terbuka mengizinkan lebih dari satu percobaan")
-	}
+	halfOpenOneProbe(t, b)
 	b.fail()
 	if b.allow() {
 		t.Fatal("percobaan gagal tidak membuka lagi")
@@ -45,6 +31,30 @@ func TestTC004_15_CircuitBreaker(t *testing.T) {
 		if !b.allow() {
 			t.Fatal("tidak tertutup setelah percobaan berhasil")
 		}
+	}
+}
+
+func openAfterFive(t *testing.T, b *breaker) {
+	t.Helper()
+	for i := range 4 {
+		b.fail()
+		if !b.allow() {
+			t.Fatalf("terbuka setelah %d kegagalan", i+1)
+		}
+	}
+	b.fail()
+	if b.allow() {
+		t.Fatal("tidak terbuka setelah 5 kegagalan")
+	}
+}
+
+func halfOpenOneProbe(t *testing.T, b *breaker) {
+	t.Helper()
+	if !b.allow() {
+		t.Fatal("setengah terbuka tidak mengizinkan percobaan")
+	}
+	if b.allow() {
+		t.Fatal("setengah terbuka mengizinkan lebih dari satu percobaan")
 	}
 }
 
