@@ -69,7 +69,7 @@ func NewService(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
 var dummyHash = cart.HashToken("order-tidak-ada")
 
 // ValidMessage: 10–2.000 karakter (minimal 10 karakter selain whitespace di tepi, review security T2 S2), tanpa
-// karakter kontrol selain baris baru dan tab (NUL ditolak PostgreSQL).
+// karakter kontrol selain baris baru (\n, \r untuk CRLF) dan tab (NUL ditolak PostgreSQL).
 func ValidMessage(m string) bool {
 	if !utf8.ValidString(m) {
 		return false
