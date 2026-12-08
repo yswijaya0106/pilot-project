@@ -23,7 +23,7 @@ echo "model: $model (diff $lines baris)"
 
 { cat scripts/ci/ai-review/prompt.md; echo; echo "Model run ini: $model"; } > "$out/prompt.txt"
 
-env -i HOME="$HOME" PATH="$PATH" ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
+env -i HOME="$HOME" PATH="$PATH" ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" DISABLE_AUTOUPDATER=1 \
   claude -p --model "$model" --max-turns 60 --max-budget-usd 5 \
     --output-format json --no-session-persistence --permission-mode dontAsk \
     --disallowedTools Edit Write NotebookEdit WebFetch WebSearch \
