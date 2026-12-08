@@ -1,8 +1,8 @@
 # Harness agen: pilot-order
-Versi harness: 1.1 · Pemilik: PO/tech lead (profil Minimal) · Ditinjau: 2026-12-04
+Versi harness: 1.2 · Pemilik: PO/tech lead (profil Minimal) · Ditinjau: 2026-12-08
 
 ## Komponen
-- Claude Code (lokal): versi tidak di-pin di repo (sesi interaktif PO). Agen CI jalur `claude`: variable `CLAUDE_CODE_VERSION` (wajib di-pin bila dipakai).
+- Claude Code (lokal): versi tidak di-pin di repo (sesi interaktif PO). Agen CI jalur `claude`: variable `CLAUDE_CODE_VERSION` = `2.1.337` (di-pin 2026-12-08).
 - Pemetaan model (4.2): Reasoning = Opus · Engineering = Sonnet · Lightweight = Haiku (`CLAUDE.md`).
 - MCP (`.mcp.json`): tidak ada.
 - Subagent: `reviewer` (opus), `security` (opus), `tester` (sonnet); read-only, konteks bersih. Wajib untuk tingkat Besar (G6, v1.17).
@@ -10,8 +10,8 @@ Versi harness: 1.1 · Pemilik: PO/tech lead (profil Minimal) · Ditinjau: 2026-1
 - Command: `/spec`, `/plan`, `/tasks`, `/test-cases`, `/review-pr`.
 - Hook: PostToolUse (Edit|Write) = `.claude/hooks/format.sh` · PreToolUse (Bash) = `.claude/hooks/block-dangerous.sh`.
 - Agen CI (`.github/workflows/ai-review.yml`):
-  - **Provider `deepseek` (bawaan, keputusan PO 2026-12-04 di sesi).** Prompt `scripts/ci/ai-review/prompt-deepseek.md`, runner `run_deepseek.py`.
-  - Provider `claude` (alternatif): `prompt.md`, `run.sh`.
+  - **Provider aktif: `claude` (variable `AI_REVIEW_PROVIDER=claude`, keputusan PO 2026-12-08 di sesi, setelah saldo DeepSeek habis: HTTP 402).** Claude Code headless, `prompt.md`, `run.sh`, secret `ANTHROPIC_API_KEY`. Routing: haiku untuk dokumen, sonnet untuk kode, opus untuk area berisiko atau diff > 400 baris. Batas per run `--max-turns 60`, `--max-budget-usd 5`. Tool hanya baca (Read/Grep/Glob + `git diff/log/show/grep`).
+  - Provider `deepseek` (bawaan workflow bila variable kosong; dipakai 2026-12-04 s.d. 2026-12-08): `prompt-deepseek.md`, `run_deepseek.py`. Klasifikasi keluhan (fitur 004) dan workflow `eval` tetap memakai DeepSeek dan tidak berjalan selama saldo kosong.
   - Kill switch `AI_REVIEW_ENABLED` (selain `true` = mati). Pemilih provider `AI_REVIEW_PROVIDER`.
 
 ## Parameter (4.6.1)
@@ -25,6 +25,7 @@ Versi harness: 1.1 · Pemilik: PO/tech lead (profil Minimal) · Ditinjau: 2026-1
 | Frekuensi | 1 run per commit head PR (concurrency membatalkan run lama) + `/ai-review` oleh OWNER/MEMBER/COLLABORATOR; **tanpa batas harian** (risiko diterima: hanya kolaborator yang bisa memicu; kill switch tersedia) | baseline |
 | Batas belanja bulanan per kunci API | Ditetapkan pemilik kunci (PO) di platform DeepSeek (keputusan PO 2026-12-04 di sesi); nilainya tidak dicatat di repo. `DEEPSEEK_API_KEY` dipakai bersama proyek cpit-maps, jadi batas itu berlaku untuk kedua proyek | wajib, tanggung jawab PO |
 | Anggaran pipeline PR | lint ±35 s, test ±90 s, security ±20 s, review ±2–3 menit (tidak memblokir merge) | hasil ukur |
+| Agen CI Claude: catatan run pertama (PR #37) | Model haiku, ±1,5 menit; 3 PERLU PERBAIKAN, 3/3 valid. Claude Code mengabaikan `permissions.allow` di `.claude/settings.json` (workspace belum trusted), dan model melaporkan shell tidak tersedia: tool `Bash(git …)` belum berfungsi. Biaya per run belum diambil dari `claude.json` | hasil ukur, perlu tindak lanjut |
 | Isolasi agen CI | Langkah model `env -i` hanya dengan kunci model; runner menolak berjalan bila ada token GitHub; posting di langkah terpisah dengan `GITHUB_TOKEN` (pull-requests: write, contents: read); sensor secret `redact.sh`; komentar bot sendiri tidak dikirim ke model (`discussions.jq`) | wajib |
 
 ## Indikator terakhir (metrik bagian 9)
@@ -38,5 +39,6 @@ Versi harness: 1.1 · Pemilik: PO/tech lead (profil Minimal) · Ditinjau: 2026-1
 ## Changelog
 | Versi | Tanggal | Perubahan | Eval (9.1) |
 |---|---|---|---|
+| 1.2 | 2026-12-08 | Review CI dialihkan ke provider `claude` (repo variable `AI_REVIEW_PROVIDER`, `CLAUDE_CODE_VERSION` 2.1.337, secret `ANTHROPIC_API_KEY`). Alasan: saldo DeepSeek habis. Keputusan PO di sesi; hanya review CI, fitur 004 tetap DeepSeek | Smoke: 1 review nyata di PR #37 (3/3 temuan valid). Eval penuh 9.1 belum; akurasi diukur dari review PR berikutnya |
 | 1.1 | 2026-12-04 | Agen review CI diaktifkan dengan DeepSeek. Isinya: provider bawaan `deepseek`, routing area berisiko, `reasoning_effort` low, batas keras konteks, filter komentar bot, dan sensor `sk-…` (PR #27) | Smoke: 27 test unit + uji mutasi; 7 review nyata di PR #27. **Eval penuh 9.1 belum dijalankan; risiko diterima PO (2026-12-04, di sesi)**. Akurasi diukur dari review PR berikutnya (target salah < 30%) |
 | 1.0 | 2026-12-04 | Versi awal (didokumentasikan retroaktif): CLAUDE.md, subagent, command, skill logging, hook, agen CI Claude nonaktif | Tidak ada (pilot fitur 001–003 sebagai eval praktis) |
