@@ -36,7 +36,7 @@ jobs:
       PR: ${{ github.event.pull_request.number || github.event.issue.number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, persist-credentials: false }   # model punya tool Read: token Actions tidak boleh ada di .git/config
       - name: kumpulkan input (lingkungan B hanya menerima teks)
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash scripts/ci/ai-review/collect.sh
