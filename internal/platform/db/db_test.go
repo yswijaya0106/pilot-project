@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/yswijaya0106/pilot-project/internal/platform/db"
 	"github.com/yswijaya0106/pilot-project/internal/platform/db/dbtest"
@@ -63,6 +64,64 @@ func TestMigrate_ConcurrentRunsApplyOnce(t *testing.T) {
 	var n int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&n); err != nil || n != len(files) {
 		t.Fatalf("schema_migrations = %d baris (err %v), want %d (satu per file migrasi)", n, err, len(files))
+	}
+}
+
+// Kunci migrasi dipegang lebih lama dari statement_timeout (instance lain sedang migrasi): Migrate menunggu, bukan
+// gagal "canceling statement due to statement timeout" (gagal di CI PR #35). Setelahnya statement_timeout pool
+// kembali ke nilai produksi.
+func TestMigrate_WaitsForLockHeldLongerThanStatementTimeout(t *testing.T) {
+	pool := dbtest.NewSchema(t)
+	ctx := context.Background()
+	holder, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock($1)", db.MigrationLockID); err != nil {
+		t.Fatal(err)
+	}
+	hold := time.Duration(db.StatementTimeoutMS)*time.Millisecond + 500*time.Millisecond
+	released := make(chan struct{})
+	go func() {
+		defer close(released)
+		time.Sleep(hold)
+		if _, err := holder.Exec(ctx, "SELECT pg_advisory_unlock($1)", db.MigrationLockID); err != nil {
+			_ = holder.Conn().Close(ctx) // kunci sesi tidak boleh tertinggal di pool untuk test lain
+		}
+		holder.Release()
+	}()
+	start := time.Now()
+	err = db.Migrate(ctx, pool, migrations.FS)
+	<-released
+	if err != nil {
+		t.Fatalf("migrasi saat kunci dipegang %s: %v", hold, err)
+	}
+	if waited := time.Since(start); waited < hold-100*time.Millisecond {
+		t.Fatalf("Migrate selesai dalam %s, padahal kunci dipegang %s (tidak menunggu kunci?)", waited, hold)
+	}
+	assertPoolStatementTimeout(t, pool, "1s")
+}
+
+// assertPoolStatementTimeout memeriksa semua koneksi pool (MaxConns 10), termasuk koneksi migrasi yang kembali idle.
+func assertPoolStatementTimeout(t *testing.T, pool *pgxpool.Pool, want string) {
+	t.Helper()
+	ctx := context.Background()
+	conns := make([]*pgxpool.Conn, 0, 10)
+	defer func() {
+		for _, c := range conns {
+			c.Release()
+		}
+	}()
+	for range 10 {
+		c, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conns = append(conns, c)
+		var v string
+		if err := c.QueryRow(ctx, "SHOW statement_timeout").Scan(&v); err != nil || v != want {
+			t.Fatalf("statement_timeout koneksi pool = %q (err %v), ingin %s", v, err, want)
+		}
 	}
 }
 

@@ -2,17 +2,24 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// migrationLockID adalah kunci advisory agar beberapa instance yang start bersamaan tidak menjalankan migrasi ganda.
-const migrationLockID = 2026120401
+// MigrationLockID adalah kunci advisory agar beberapa instance yang start bersamaan tidak menjalankan migrasi ganda.
+const MigrationLockID = 2026120401
+
+// MigrationLockWait membatasi lama menunggu instance lain menyelesaikan migrasi. statement_timeout biasa (1 s) terlalu
+// pendek: instance yang start bersamaan gagal bila migrasi instance lain berjalan > 1 s (CI PR #35).
+const MigrationLockWait = 2 * time.Minute
 
 // Migrate menjalankan file *.sql di fsys yang belum tercatat di schema_migrations, berurutan, satu transaksi per file.
 func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
@@ -28,10 +35,10 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
 	}
 	defer conn.Release()
 
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrationLockID); err != nil {
+	if err := lockMigrations(ctx, conn); err != nil {
 		return fmt.Errorf("kunci migrasi: %w", err)
 	}
-	defer func() { _, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", migrationLockID) }()
+	defer func() { _, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", MigrationLockID) }()
 
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
@@ -43,6 +50,24 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
 		}
 	}
 	return nil
+}
+
+// lockMigrations menunggu kunci advisory hingga MigrationLockWait. statement_timeout dinaikkan hanya selama menunggu
+// (SET sesi, karena kunci diambil di luar transaksi), lalu RESET ke nilai startup koneksi. Bila RESET gagal, koneksi
+// ditutup agar tidak kembali ke pool dengan timeout yang salah; menutup koneksi juga melepas kunci.
+func lockMigrations(ctx context.Context, conn *pgxpool.Conn) error {
+	if _, err := conn.Exec(ctx, "SET statement_timeout = "+strconv.FormatInt(MigrationLockWait.Milliseconds(), 10)); err != nil {
+		return fmt.Errorf("naikkan statement_timeout: %w", err)
+	}
+	_, lockErr := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", MigrationLockID)
+	// Batas sendiri untuk RESET: ctx bisa sudah dibatalkan, dan statement_timeout sesi masih 2 menit.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, err := conn.Exec(rctx, "RESET statement_timeout"); err != nil {
+		_ = conn.Conn().Close(rctx) // pgxpool menghancurkan koneksi tertutup saat Release
+		return errors.Join(lockErr, fmt.Errorf("kembalikan statement_timeout: %w", err))
+	}
+	return lockErr
 }
 
 func applyOne(ctx context.Context, conn *pgx.Conn, fsys fs.FS, name string) error {
