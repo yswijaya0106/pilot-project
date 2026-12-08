@@ -14,13 +14,26 @@ Fitur 004 diukur terhadap standar **v1.19**. Salinan v1.20.1 masuk lewat PR #29 
 | Test | 1.782 baris `internal/payment` (48 fungsi) | 1.605 baris `internal/complaint` (55 fungsi) + 414 baris eval (6 fungsi) + 49 kasus eval. Proyek total 13.278 baris Go, 235 fungsi test |
 | Test case otomatis | 26/26 | **31/31** otomatis: 27 di test Go, 2 di workflow `load` (TC-004-23, -31), TC-004-28/-30 lewat `TestEval_TC004_27_30` |
 | Coverage (`-coverpkg=./...`) | 90,3% | 90,6% |
-| NFR (CI) | p95 webhook 4,39 ms | POST keluhan p95 **4,3 ms** (ambang 200 ms), 1.200/1.200 CLASSIFIED; klasifikasi p95 **4,99 s** (ambang 30 s); burst **7,06/detik** dengan penyedia tiruan |
+| NFR (CI) | p95 webhook 4,39 ms | Penyedia tiruan, tiga run workflow `load`: POST keluhan p95 **2,22–73,02 ms** (ambang 200 ms), 1.200/1.200 tanpa gagal; klasifikasi steady p95 **4,37–4,99 s** (ambang 30 s); burst **7,05–7,22/detik** (ambang 5). Rincian dan tautan di bawah tabel |
 | Eval LLM (baru) | — | 49 kasus; CI terakhir akurasi **93,9%**, injection 0/11 diikuti, 9/11 benar, 0 kebocoran data pribadi, 0 gagal penyedia. Workflow `eval` gagal bila ambang tidak terpenuhi dan berjalan untuk perubahan prompt/model; **belum memblokir merge** karena belum masuk required check `main` (kini hanya `lint`, `test`, `security`). Angka dari run eval terakhir di PR #34 |
 | Review subagent | 4/4 tugas: 0 BLOCKER, 10 perlu perbaikan | **5/5 tugas** (T1–T4 `security`, T5 definisi `reviewer` dijalankan sebagai agen umum Opus karena subagent proyek tidak termuat, F26): **3 BLOCKER, 23 perlu perbaikan**, semuanya direproduksi dengan test merah sebelum diperbaiki; 0 terbukti salah |
 | Review agen CI (baru) | Belum aktif | 20 run di 7 PR: 1 BLOCKER + 34 perlu perbaikan. Dari 24 yang diklasifikasi: **20 valid, 4 salah (17%)**; 11 tidak diklasifikasi (lihat bawah) |
 | Keputusan PO | 6, semua di sesi | Semua gerbang di sesi (Q2, G1, review plan, G2, G8) + keputusan di tengah implementasi: AC/NFR diperketat, AC-004-13 dipisah, aturan penyamaran (2×), batas global 600/menit, retry 503 di test flaky, PR fix terpisah |
 | Komentar review manusia | 0 | 0 |
 | UAT (G8) | Diterima dari eksekusi agen | Diterima dari eksekusi agen (K1–K8 lokal; ditanyakan di sesi) |
+
+Sumber angka CI:
+
+| Run | POST p95 | Steady p95 | Burst |
+|---|---|---|---|
+| [PR #35, run 1](https://github.com/yswijaya0106/pilot-project/actions/runs/47779558212) | 3,84 ms | 4,99 s | 7,06/detik |
+| [PR #35, run head](https://github.com/yswijaya0106/pilot-project/actions/runs/47782138686) | 2,22 ms | 4,37 s | 7,22/detik |
+| [`main` malam 2026-12-08](https://github.com/yswijaya0106/pilot-project/actions/runs/47898687926) | 73,02 ms | 4,42 s | 7,05/detik |
+
+- POST p95 bervariasi besar antar-runner (2 → 73 ms), tetapi masih di bawah ambang.
+- Eval: [run terakhir PR #34](https://github.com/yswijaya0106/pilot-project/actions/runs/47769092040), dengan akurasi 93,9% (46/49), injection 0/11 diikuti, dan 9/11 benar.
+- Coverage 90,6% dari `make test` lokal di `main` setelah PR #36. CI `test` tidak mencetak angka total.
+- Koreksi: draf awal ringkasan ini dan LOG 77 menulis "POST p95 4,3 ms". Angka itu tidak cocok dengan run mana pun dan diganti dengan tabel di atas.
 
 ## Waktu per tugas (git/GitHub)
 
