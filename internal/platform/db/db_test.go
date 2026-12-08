@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -73,13 +74,7 @@ func TestMigrate_ConcurrentRunsApplyOnce(t *testing.T) {
 func TestMigrate_WaitsForLockHeldLongerThanStatementTimeout(t *testing.T) {
 	pool := dbtest.NewSchema(t)
 	ctx := context.Background()
-	holder, err := pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock($1)", db.MigrationLockID); err != nil {
-		t.Fatal(err)
-	}
+	holder := holdMigrationLock(t, pool)
 	hold := time.Duration(db.StatementTimeoutMS)*time.Millisecond + 500*time.Millisecond
 	released := make(chan struct{})
 	go func() {
@@ -91,7 +86,7 @@ func TestMigrate_WaitsForLockHeldLongerThanStatementTimeout(t *testing.T) {
 		holder.Release()
 	}()
 	start := time.Now()
-	err = db.Migrate(ctx, pool, migrations.FS)
+	err := db.Migrate(ctx, pool, migrations.FS)
 	<-released
 	if err != nil {
 		t.Fatalf("migrasi saat kunci dipegang %s: %v", hold, err)
@@ -100,6 +95,26 @@ func TestMigrate_WaitsForLockHeldLongerThanStatementTimeout(t *testing.T) {
 		t.Fatalf("Migrate selesai dalam %s, padahal kunci dipegang %s (tidak menunggu kunci?)", waited, hold)
 	}
 	assertPoolStatementTimeout(t, pool, "1s")
+}
+
+// holdMigrationLock mengambil kunci migrasi di satu koneksi pool. Kunci advisory berlaku per database, jadi paket test
+// lain yang sedang migrasi paralel bisa memegangnya: tunggu dengan timeout sendiri, bukan statement_timeout 1 s pool.
+// Bila gagal, koneksi ditutup dan dilepas sebelum t.Fatal; tanpa itu cleanup pool.Close menunggu selamanya (CI PR #37).
+func holdMigrationLock(t *testing.T, pool *pgxpool.Pool) *pgxpool.Conn {
+	t.Helper()
+	ctx := context.Background()
+	holder, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"SET statement_timeout = '2min'", "SELECT pg_advisory_lock(" + strconv.FormatInt(db.MigrationLockID, 10) + ")", "RESET statement_timeout"} {
+		if _, err := holder.Exec(ctx, q); err != nil {
+			_ = holder.Conn().Close(ctx)
+			holder.Release()
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	return holder
 }
 
 // assertPoolStatementTimeout memeriksa semua koneksi pool (MaxConns 10), termasuk koneksi migrasi yang kembali idle.
