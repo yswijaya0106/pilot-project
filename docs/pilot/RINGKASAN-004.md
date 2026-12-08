@@ -80,7 +80,7 @@ Waktu agen per tugas kurang lebih setara dengan 003, kecuali T3. T3 memuat tiga 
 
 Dari yang diklasifikasi, 4/24 salah (**17%**), di bawah target 30%. Bila 11 yang tidak diklasifikasi semuanya salah, angkanya menjadi 15/35 (43%). Jadi metrik ini belum bisa dinyatakan lulus. Keempat temuan salah punya satu sebab: model hanya melihat berkas yang berubah (satu panggilan tanpa tool) dan tidak bisa membuka `go.mod`, `db.go`, atau cara test memanggil `ParseOutput`. Tambahan: 3 SARAN berujung perbaikan nyata, di antaranya lint runner eval.
 
-Tindak lanjut 2026-12-08: saldo DeepSeek habis (HTTP 402) saat review PR ini. Atas keputusan PO di sesi, review CI dialihkan ke provider `claude`, yaitu Claude Code dengan tool baca berkas. PR ini adalah review pertamanya: 3 PERLU PERBAIKAN, semuanya valid (total tabel di atas salah jumlah; klaim eval memblokir; waktu T4). Shell `git` di jalur itu belum berfungsi ("shell tidak tersedia"); ini dicatat untuk harness.
+Tindak lanjut 2026-12-08: saldo DeepSeek habis (HTTP 402) saat review PR #37. Atas keputusan PO di sesi, review CI dialihkan ke provider `claude`, yaitu Claude Code dengan tool baca berkas. Review pertamanya atas PR #37 (ringkasan ini, di luar tabel fitur 004 di atas): 3 PERLU PERBAIKAN, semuanya valid (total tabel di atas salah jumlah; klaim eval memblokir; waktu T4). Shell `git` di jalur itu belum berfungsi ("shell tidak tersedia"); ini dicatat untuk harness.
 
 ## Efek aturan v1.18–v1.19
 
