@@ -16,7 +16,7 @@ Fitur 004 diukur terhadap standar **v1.19**. Salinan v1.20.1 masuk lewat PR #29 
 | Coverage (`-coverpkg=./...`) | 90,3% | 90,6% |
 | NFR (CI) | p95 webhook 4,39 ms | POST keluhan p95 **4,3 ms** (ambang 200 ms), 1.200/1.200 CLASSIFIED; klasifikasi p95 **4,99 s** (ambang 30 s); burst **7,06/detik** dengan penyedia tiruan |
 | Eval LLM (baru) | — | 49 kasus; CI terakhir akurasi **93,9%**, injection 0/11 diikuti, 9/11 benar, 0 kebocoran data pribadi, 0 gagal penyedia. Workflow `eval` gagal bila ambang tidak terpenuhi dan berjalan untuk perubahan prompt/model; **belum memblokir merge** karena belum masuk required check `main` (kini hanya `lint`, `test`, `security`). Angka dari run eval terakhir di PR #34 |
-| Review subagent | 4/4 tugas: 0 BLOCKER, 10 perlu perbaikan | **5/5 tugas** (T1–T4 `security`, T5 `reviewer`): **3 BLOCKER, 23 perlu perbaikan**, semuanya direproduksi dengan test merah sebelum diperbaiki; 0 terbukti salah |
+| Review subagent | 4/4 tugas: 0 BLOCKER, 10 perlu perbaikan | **5/5 tugas** (T1–T4 `security`, T5 definisi `reviewer` dijalankan sebagai agen umum Opus karena subagent proyek tidak termuat, F26): **3 BLOCKER, 23 perlu perbaikan**, semuanya direproduksi dengan test merah sebelum diperbaiki; 0 terbukti salah |
 | Review agen CI (baru) | Belum aktif | 20 run di 7 PR: 1 BLOCKER + 34 perlu perbaikan. Dari 24 yang diklasifikasi: **20 valid, 4 salah (17%)**; 11 tidak diklasifikasi (lihat bawah) |
 | Keputusan PO | 6, semua di sesi | Semua gerbang di sesi (Q2, G1, review plan, G2, G8) + keputusan di tengah implementasi: AC/NFR diperketat, AC-004-13 dipisah, aturan penyamaran (2×), batas global 600/menit, retry 503 di test flaky, PR fix terpisah |
 | Komentar review manusia | 0 | 0 |
