@@ -33,11 +33,11 @@ class InstallPinValidation(unittest.TestCase):
         self.assertIn("CLAUDE_CODE_VERSION", r.stderr)
 
     def test_rejects_non_version_pin(self):
-        for pin in ("latest", "2.1.337; echo injected", "stable"):
+        for pin in ("latest", "2.1.337; echo injected", "stable", "1", ".", "2.1", "2.1.337.1"):
             with self.subTest(pin=pin):
                 r = run("install-claude.sh", {"CLAUDE_CODE_VERSION": pin})
                 self.assertNotEqual(r.returncode, 0)
-                self.assertIn("harus berupa versi", r.stderr)
+                self.assertIn("harus berupa versi X.Y.Z", r.stderr)
 
 
 if __name__ == "__main__":
