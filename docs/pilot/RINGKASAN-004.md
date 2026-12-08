@@ -7,7 +7,7 @@ Fitur 004 diukur terhadap standar **v1.19**. Salinan v1.20.1 masuk lewat PR #29 
 | | Fitur 003 (Besar, v1.17) | Fitur 004 (Besar, v1.19) |
 |---|---|---|
 | Rentang kalender (branch spec → PR terakhir merge) | 4 j 28 m dalam satu hari | 2026-12-06 05:22 → 2026-12-07 15:58, dalam dua sesi dengan jeda malam. Waktu dinding tidak sebanding dengan 003 (lihat Keterbatasan) |
-| Kerja agen per tugas kode (merah pertama → PR dibuka) | T2 ±10 m, T3 ±16 m, T4 ±19 m+ | T2 ±15 m, T3 ±1 j 21 m, T4 ≥ 5 m (eval dan set kasus disiapkan sebelum commit pertama; waktu mulai nyata tidak tercatat), T5 ±25 m. T1 tidak bisa dibandingkan (lokal di atas PR #28) |
+| Kerja agen per tugas kode (merah pertama → PR dibuka) | T2 ±10 m, T3 ±16 m, T4 ±19 m+ | T2 ±15 m, T3 ±1 j 21 m, T4 ±13 m (11:47 → 12:00, eval lalu review `security`; PR dibuka 11:52 di tengahnya, sehingga ukuran "→ PR dibuka" tidak berlaku), T5 ±25 m. T1 tidak bisa dibandingkan (lokal di atas PR #28) |
 | PR dibuka → merge | ±31 m tanpa PR #22 | T2 20 m, T3 59 m, T4 **3 j 04 m**, T5 38 m. Rentang ini kini termasuk putaran perbaikan atas review agen CI, jadi bukan murni tunggu PO. T1 16 j 18 m dan fix #36 17 j 29 m melewati malam |
 | PR | 7 dibuka, 6 merge, 1 ditutup | 9 merge (#28–#36): 1 dokumen, 1 salinan standar, 1 perbaikan test flaky, 5 tugas, 1 fix bug laten fitur 001. 0 salah base, 0 bertumpuk |
 | Kode produksi | 1.172 baris Go `internal/payment` + … | 1.480 baris Go `internal/complaint` + 259 baris runner eval (`cases.go`, `metrics.go`) + prompt 23 baris + migrasi 0006 47 baris |
@@ -15,9 +15,9 @@ Fitur 004 diukur terhadap standar **v1.19**. Salinan v1.20.1 masuk lewat PR #29 
 | Test case otomatis | 26/26 | **31/31** otomatis: 27 di test Go, 2 di workflow `load` (TC-004-23, -31), TC-004-28/-30 lewat `TestEval_TC004_27_30` |
 | Coverage (`-coverpkg=./...`) | 90,3% | 90,6% |
 | NFR (CI) | p95 webhook 4,39 ms | POST keluhan p95 **4,3 ms** (ambang 200 ms), 1.200/1.200 CLASSIFIED; klasifikasi p95 **4,99 s** (ambang 30 s); burst **7,06/detik** dengan penyedia tiruan |
-| Eval LLM (baru) | — | 49 kasus; CI terakhir akurasi **93,9%**, injection 0/11 diikuti, 9/11 benar, 0 kebocoran data pribadi, 0 gagal penyedia. Workflow `eval` memblokir perubahan prompt/model |
+| Eval LLM (baru) | — | 49 kasus; CI terakhir akurasi **93,9%**, injection 0/11 diikuti, 9/11 benar, 0 kebocoran data pribadi, 0 gagal penyedia. Workflow `eval` gagal bila ambang tidak terpenuhi dan berjalan untuk perubahan prompt/model; **belum memblokir merge** karena belum masuk required check `main` (kini hanya `lint`, `test`, `security`). Angka dari run eval terakhir di PR #34 |
 | Review subagent | 4/4 tugas: 0 BLOCKER, 10 perlu perbaikan | **5/5 tugas** (T1–T4 `security`, T5 `reviewer`): **3 BLOCKER, 23 perlu perbaikan**, semuanya direproduksi dengan test merah sebelum diperbaiki; 0 terbukti salah |
-| Review agen CI (baru) | Belum aktif | 20 run di 7 PR: 1 BLOCKER + 35 perlu perbaikan. Dari 24 yang diklasifikasi: **20 valid, 4 salah (17%)**; 12 tidak diklasifikasi (lihat bawah) |
+| Review agen CI (baru) | Belum aktif | 20 run di 7 PR: 1 BLOCKER + 34 perlu perbaikan. Dari 24 yang diklasifikasi: **20 valid, 4 salah (17%)**; 11 tidak diklasifikasi (lihat bawah) |
 | Keputusan PO | 6, semua di sesi | Semua gerbang di sesi (Q2, G1, review plan, G2, G8) + keputusan di tengah implementasi: AC/NFR diperketat, AC-004-13 dipisah, aturan penyamaran (2×), batas global 600/menit, retry 503 di test flaky, PR fix terpisah |
 | Komentar review manusia | 0 | 0 |
 | UAT (G8) | Diterima dari eksekusi agen | Diterima dari eksekusi agen (K1–K8 lokal; ditanyakan di sesi) |
@@ -32,7 +32,7 @@ Fitur 004 diukur terhadap standar **v1.19**. Salinan v1.20.1 masuk lewat PR #29 
 | T1 migrasi, penyamaran, validasi skema, konfigurasi + review `security` | merah 16:16 → 16:30, lalu revisi review agen CI | PR #31: 16 j 18 m (melewati malam) |
 | T2 kirim keluhan + review `security` | 08:52 → 09:07 | PR #32: 20 m |
 | T3 klien DeepSeek, worker sewa, breaker + review `security` | 09:27 → 10:48 | PR #33: 59 m |
-| T4 set eval, runner, workflow `eval` + review `security` | 11:47 → 11:52 (eval + review sebelum PR) | PR #34: 3 j 04 m, termasuk 4 putaran review agen CI dan perbaikannya |
+| T4 set eval, runner, workflow `eval` + review `security` | 11:47 → 12:00 (eval 11:47–11:51, review + perbaikan 11:51–12:00; PR dibuka 11:52) | PR #34: 3 j 04 m, termasuk 4 putaran review agen CI dan perbaikannya |
 | T5 load test, runbook, UAT + review `reviewer` | 14:56 → 15:21 | PR #35: 38 m |
 | Fix kunci migrasi (bug laten fitur 001, ditemukan di CI PR #35) | 16:00 → 16:01 | PR #36: 17 j 29 m (melewati malam) |
 
@@ -76,9 +76,11 @@ Waktu agen per tugas kurang lebih setara dengan 003, kecuali T3. T3 memuat tiga 
 | #34 (T4) | 4 | 6 | 5 | 1 (versi Go) | 0 |
 | #35 (T5) | 2 | 1 | 0 | 0 | 1 |
 | #36 (fix) | 3 | 1 BLOCKER | 0 | 1 (`RESET` dikira kembali ke default server) | 0 |
-| **Total** | **20** | **36** | **20** | **4** | **12** |
+| **Total** | **20** | **35** | **20** | **4** | **11** |
 
-Dari yang diklasifikasi, 4/24 salah (**17%**), di bawah target 30%. Bila 12 yang tidak diklasifikasi semuanya salah, angkanya menjadi 16/36 (44%). Jadi metrik ini belum bisa dinyatakan lulus. Keempat temuan salah punya satu sebab: model hanya melihat berkas yang berubah (satu panggilan tanpa tool) dan tidak bisa membuka `go.mod`, `db.go`, atau cara test memanggil `ParseOutput`. Tambahan: 3 SARAN berujung perbaikan nyata, di antaranya lint runner eval.
+Dari yang diklasifikasi, 4/24 salah (**17%**), di bawah target 30%. Bila 11 yang tidak diklasifikasi semuanya salah, angkanya menjadi 15/35 (43%). Jadi metrik ini belum bisa dinyatakan lulus. Keempat temuan salah punya satu sebab: model hanya melihat berkas yang berubah (satu panggilan tanpa tool) dan tidak bisa membuka `go.mod`, `db.go`, atau cara test memanggil `ParseOutput`. Tambahan: 3 SARAN berujung perbaikan nyata, di antaranya lint runner eval.
+
+Tindak lanjut 2026-12-08: saldo DeepSeek habis (HTTP 402) saat review PR ini. Atas keputusan PO di sesi, review CI dialihkan ke provider `claude`, yaitu Claude Code dengan tool baca berkas. PR ini adalah review pertamanya: 3 PERLU PERBAIKAN, semuanya valid (total tabel di atas salah jumlah; klaim eval memblokir; waktu T4). Shell `git` di jalur itu belum berfungsi ("shell tidak tersedia"); ini dicatat untuk harness.
 
 ## Efek aturan v1.18–v1.19
 
@@ -86,7 +88,7 @@ Dari yang diklasifikasi, 4/24 salah (**17%**), di bawah target 30%. Bila 12 yang
 |---|---|
 | Bukti uji mutasi untuk properti kritis (F20) | **Berhasil dan diperluas.** Mutasi dijalankan sebelum setiap review (T1 10, T2 6, T3 9, T4 2 + mutasi prompt, T5 2, fix 2). Mutasi juga diterapkan ke prompt LLM, dan hanya dengan cara itu eval yang lemah ketahuan. Batasnya tetap: mutasi hanya menguji properti yang sudah dibayangkan penulis (T1 telepon) |
 | Rahasia uji berentropi rendah (F21) | Tidak ada temuan gitleaks di 9 PR. Data sintetis memakai pola nol dan domain `.test` |
-| Fitur AI/LLM 1.4 (A2–A12) | Diterapkan: eval memblokir, penyamaran sebelum kirim, batas biaya & token per panggilan dicatat (`trace_id`, biaya A7), breaker + batas global, kill switch. Belum: pembanding baseline branch tujuan (A2), label eval oleh manusia |
+| Fitur AI/LLM 1.4 (A2–A12) | Diterapkan: eval sebagai check yang gagal di bawah ambang (belum required di `main`), penyamaran sebelum kirim, batas biaya & token per panggilan dicatat (`trace_id`, biaya A7), breaker + batas global, kill switch. Belum: pembanding baseline branch tujuan (A2), label eval oleh manusia |
 | Keputusan gerbang di sesi (F13) | Berlanjut tanpa pengecualian, termasuk keputusan yang dipicu temuan agen CI |
 | Tanpa PR bertumpuk (F10) | Berlanjut. T1 dikerjakan lokal di atas PR #28 dan baru dibuka setelah #28 di-merge |
 
@@ -97,7 +99,7 @@ Dari yang diklasifikasi, 4/24 salah (**17%**), di bawah target 30%. Bila 12 yang
 | Semua tugas selesai dan tertaut ke PR | ✓ T1–T5 → PR #31–#35 |
 | Setiap AC punya TC disetujui QA dengan bukti sesuai kelas | ✓ 13 AC (AC-004-13 dipisah) → 31 TC, semuanya otomatis dan lulus |
 | Kontrak API sesuai `contracts/` | ✓ contract test kirim keluhan |
-| Lolos G3–G6, G8 | Sebagian: G3–G5 ✓; eval ✓ (check `eval`, perlu ditambahkan PO ke branch protection); review subagent 5/5; G6 merge PO tanpa komentar; G8 dari eksekusi agen |
+| Lolos G3–G6, G8 | Sebagian: G3–G5 ✓; eval ✓ sebagai check, tetapi **belum required** di branch protection `main` (tindakan PO); review subagent 5/5; G6 merge PO tanpa komentar; G8 dari eksekusi agen |
 | Matriks ketertelusuran | Sebagian: BR → REQ → AC → TC → test lengkap; tanpa `trace.md` terpisah |
 | Anggaran sumber daya | ✓ load test keluhan di CI (penyedia tiruan), batas token dan biaya per panggilan, batas 600/menit |
 | Spec, plan, ADR, runbook diperbarui | ✓ ADR 0004, runbook fitur 004 dan UAT K1–K8 |
@@ -111,7 +113,7 @@ Dari yang diklasifikasi, 4/24 salah (**17%**), di bawah target 30%. Bila 12 yang
 | F22 (2 kemunculan) | Status gerbang tertelan pipe: workflow `load` berjalan `bash -e` tanpa `pipefail` sejak fitur 001, sehingga ambang k6 tidak pernah menggagalkan CI. Agen sendiri mem-push commit dengan lint merah lewat `make lint \| tail -1 && git commit` | Shell CI wajib `bash -eo pipefail` (`defaults.run.shell: bash` di GitHub Actions). Setiap gerbang perlu bukti bisa merah (mutasi ambang). Agen tidak memipa perintah gerbang sebelum commit |
 | F23 | Cacat kapasitas (worker ±2/detik vs AC 20/detik) lolos G1 dan review plan; baru ditangkap agen CI | Plan untuk NFR throughput wajib memuat hitungan kapasitas (konkurensi × latensi) yang ditinjau saat review plan |
 | F24 | Agen review CI tanpa tool menghasilkan temuan salah karena tidak melihat berkas di luar diff (4/4 temuan salah). Komentar PR (`issue_comment`) membatalkan run review yang sedang berjalan karena berbagi grup concurrency. Review sering berjalan sebelum check selesai | Beri agen CI akses baca repo (tool baca berkas) atau sertakan berkas yang dirujuk. Pisahkan grup concurrency `issue_comment`. Kumpulkan input setelah check selesai |
-| F25 | Klasifikasi temuan agen CI (valid/salah) tidak dicatat sistematis: 12 dari 36 tidak pernah dinilai, sehingga metrik akurasi (target < 30%) tidak bisa dinyatakan lulus | Wajibkan tanggapan per temuan berlabel (valid / salah / keputusan PO) di setiap run, dan hitung otomatis dari komentar |
+| F25 | Klasifikasi temuan agen CI (valid/salah) tidak dicatat sistematis: 11 dari 35 tidak pernah dinilai, sehingga metrik akurasi (target < 30%) tidak bisa dinyatakan lulus | Wajibkan tanggapan per temuan berlabel (valid / salah / keputusan PO) di setiap run, dan hitung otomatis dari komentar |
 | F26 | Subagent proyek (`.claude/agents/`) tidak termuat di sesi; definisinya dipakai sebagai prompt agen umum | Harness wajib memeriksa subagent termuat di awal sesi, dan mendokumentasikan fallback-nya |
 
 Kandidat tambahan (perlu satu kemunculan lagi):
@@ -127,7 +129,7 @@ Kandidat tambahan (perlu satu kemunculan lagi):
 4. Masih **tidak ada review manusia substantif** di 36 PR proyek ini.
 5. UAT keempat fitur tanpa eksekusi manusia.
 6. Eval: 49 kasus sintetis berlabel agen, margin injection tipis (9/11 benar vs ambang 80%), tanpa pembanding baseline, dan worker tidak dieval utuh (dijaga TC-004-11).
-7. Akurasi agen CI belum pasti (12 temuan tidak diklasifikasi, F25).
+7. Akurasi agen CI belum pasti (11 temuan tidak diklasifikasi, F25).
 
 ## Status rollout tahap 1 (9.1) dan rekomendasi
 
@@ -135,7 +137,7 @@ Kandidat tambahan (perlu satu kemunculan lagi):
 |---|---|
 | Dry-run 1 fitur Sedang | ✓ fitur 001 |
 | Dry-run 1 fitur Besar | ✓ fitur 002, 003, 004 (yang terakhir dengan LLM) |
-| Lapis 1–3 lulus | Lapis 1: 26 friksi teridentifikasi. Lapis 2: eval fitur AI berjalan dan memblokir (bukan eval harness). Lapis 3 belum |
+| Lapis 1–3 lulus | Lapis 1: 26 friksi teridentifikasi. Lapis 2: eval fitur AI berjalan di CI, belum required (bukan eval harness). Lapis 3 belum |
 | Temuan salah agen review < 30% | Subagent: 0/40 temuan BLOCKER + perlu perbaikan salah (002: 4, 003: 10, 004: 26). Agen CI: 17% dari yang diklasifikasi, tetapi belum pasti (F25) |
 
 **Rekomendasi:**
