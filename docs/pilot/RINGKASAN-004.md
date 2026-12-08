@@ -7,7 +7,7 @@ Fitur 004 diukur terhadap standar **v1.19**. Salinan v1.20.1 masuk lewat PR #29 
 | | Fitur 003 (Besar, v1.17) | Fitur 004 (Besar, v1.19) |
 |---|---|---|
 | Rentang kalender (branch spec → PR terakhir merge) | 4 j 28 m dalam satu hari | 2026-12-06 05:22 → 2026-12-07 15:58, dalam dua sesi dengan jeda malam. Waktu dinding tidak sebanding dengan 003 (lihat Keterbatasan) |
-| Kerja agen per tugas kode (merah pertama → PR dibuka) | T2 ±10 m, T3 ±16 m, T4 ±19 m+ | T2 ±15 m, T3 ±1 j 21 m, T4 ±13 m (11:47 → 12:00, eval lalu review `security`; PR dibuka 11:52 di tengahnya, sehingga ukuran "→ PR dibuka" tidak berlaku), T5 ±25 m. T1 tidak bisa dibandingkan (lokal di atas PR #28) |
+| Kerja agen per tugas kode (mulai menurut LOG → PR dibuka menurut GitHub; untuk 003: merah pertama → PR dibuka) | T2 ±10 m, T3 ±16 m, T4 ±19 m+ | T2 ±15 m, T3 ±1 j 21 m, T4 ±13 m (11:47 → 12:00, eval lalu review `security`; PR dibuka 11:52 di tengahnya, sehingga ukuran "→ PR dibuka" tidak berlaku), T5 ±25 m. T1 tidak bisa dibandingkan (lokal di atas PR #28) |
 | PR dibuka → merge | ±31 m tanpa PR #22 | T2 20 m, T3 59 m, T4 **3 j 04 m**, T5 38 m. Rentang ini kini termasuk putaran perbaikan atas review agen CI, jadi bukan murni tunggu PO. T1 16 j 18 m dan fix #36 17 j 29 m melewati malam |
 | PR | 7 dibuka, 6 merge, 1 ditutup | 9 merge (#28–#36): 1 dokumen, 1 salinan standar, 1 perbaikan test flaky, 5 tugas, 1 fix bug laten fitur 001. 0 salah base, 0 bertumpuk |
 | Kode produksi | 1.172 baris Go `internal/payment` + … | 1.480 baris Go `internal/complaint` + 259 baris runner eval (`cases.go`, `metrics.go`) + prompt 23 baris + migrasi 0006 47 baris |
@@ -37,7 +37,7 @@ Sumber angka CI:
 
 ## Waktu per tugas (git/GitHub)
 
-| Tugas | Agen | PR dibuka → merge |
+| Tugas | Agen: mulai (LOG) → PR dibuka (GitHub). Kolom "Selesai" di LOG adalah akhir kerja lokal sebelum push, jadi bisa lebih awal | PR dibuka → merge |
 |---|---|---|
 | Kickoff Q2, spec, plan + ADR 0004, kontrak, test-cases, tasks (semua gerbang di sesi) | 2026-12-06 05:22 → 15:41 (dengan jeda sesi) + 3 putaran revisi atas review agen CI hingga 16:00 | PR #28: 52 m |
 | Salinan standar v1.20.1 | — | PR #29: 3 m |
@@ -103,7 +103,7 @@ Tindak lanjut 2026-12-08: saldo DeepSeek habis (HTTP 402) saat review PR #37. At
 | Rahasia uji berentropi rendah (F21) | Tidak ada temuan gitleaks di 9 PR. Data sintetis memakai pola nol dan domain `.test` |
 | Fitur AI/LLM 1.4 (A2–A12) | Diterapkan: eval sebagai check yang gagal di bawah ambang (belum required di `main`), penyamaran sebelum kirim, batas biaya & token per panggilan dicatat (`trace_id`, biaya A7), breaker + batas global, kill switch. Belum: pembanding baseline branch tujuan (A2), label eval oleh manusia |
 | Keputusan gerbang di sesi (F13) | Berlanjut tanpa pengecualian, termasuk keputusan yang dipicu temuan agen CI |
-| Tanpa PR bertumpuk (F10) | Berlanjut. T1 dikerjakan lokal di atas PR #28 dan baru dibuka setelah #28 di-merge |
+| Tanpa PR bertumpuk (F10) | Berlanjut untuk PR: tidak ada PR yang dibuka di atas branch PR lain. **Menyimpang** dari CLAUDE.md ("mulai tugas berikutnya dari `main` setelah PR sebelumnya di-merge"): T1 dikerjakan lokal di atas PR #28 sebelum PR itu di-merge, sama seperti T4 fitur 003. Penyimpangan ini tidak ditanyakan ke PO; usulan F12 (branch lokal berantai diizinkan) masih terbuka |
 
 ## Definition of Done fitur 004
 
