@@ -75,7 +75,7 @@ Waktu agen per tugas kurang lebih setara dengan 003, kecuali T3. T3 memuat tiga 
 | Commit ter-push dengan lint merah (`make lint \| tail -1 && git commit`) | CI `lint` | Kesalahan proses agen; tertangkap |
 
 **Pola:**
-- **Tiga lapis review menangkap hal yang berbeda.** Agen CI paling berguna di dokumen: 12 temuan valid di spec/plan, termasuk cacat kapasitas yang lolos dari dua gerbang manusia. Subagent paling berguna di kode yang menyangkut data pribadi dan konkurensi; ketiga BLOCKER berasal dari sana. Uji mutasi penulis menangkap test lemah, tetapi tidak menangkap properti yang tidak terbayangkan (telepon eksak).
+- **Tiga lapis review menangkap hal yang berbeda.** Agen CI paling berguna di dokumen: 12 temuan valid di spec/plan, termasuk cacat kapasitas yang lolos dari dua gerbang manusia. Subagent paling berguna di kode yang menyangkut data pribadi dan konkurensi, dan di gerbang CI: dua BLOCKER menyangkut data pribadi (T1 telepon, T2 hash idempotency), satu menyangkut gerbang CI (T5 `pipefail`). Uji mutasi penulis menangkap test lemah, tetapi tidak menangkap properti yang tidak terbayangkan (telepon eksak).
 - **Dua bug laten dari fitur lama ditemukan lewat test flaky dan review fitur baru:** kunci migrasi dari 001, TC002_17 vakum dari 002. Ditambah `pipefail` sejak 001. Ketiganya lolos dari review fitur aslinya dan dari semua review agen CI sebelumnya.
 
 ## Akurasi agen review CI (target salah < 30%)
