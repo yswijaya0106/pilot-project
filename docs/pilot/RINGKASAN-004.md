@@ -16,7 +16,7 @@ Fitur 004 diukur terhadap standar **v1.19**. Salinan v1.20.1 masuk lewat PR #29 
 | Coverage (`-coverpkg=./...`) | 90,3% | 90,6% |
 | NFR (CI) | p95 webhook 4,39 ms | Penyedia tiruan, tiga run workflow `load`: POST keluhan p95 **2,22–73,02 ms** (ambang 200 ms), 1.200/1.200 tanpa gagal; klasifikasi steady p95 **4,37–4,99 s** (ambang 30 s); burst **7,05–7,22/detik** (ambang 5). Rincian dan tautan di bawah tabel |
 | Eval LLM (baru) | — | 49 kasus; CI terakhir akurasi **93,9%**, injection 0/11 diikuti, 9/11 benar, 0 kebocoran data pribadi, 0 gagal penyedia. Workflow `eval` gagal bila ambang tidak terpenuhi dan berjalan untuk perubahan prompt/model; **belum memblokir merge** karena belum masuk required check `main` (kini hanya `lint`, `test`, `security`). Angka dari run eval terakhir di PR #34 |
-| Review subagent | 4/4 tugas: 0 BLOCKER, 10 perlu perbaikan | **5/5 tugas** (T1–T4 `security`, T5 definisi `reviewer` dijalankan sebagai agen umum Opus karena subagent proyek tidak termuat, F26): **3 BLOCKER, 23 perlu perbaikan**, semuanya direproduksi dengan test merah sebelum diperbaiki; 0 terbukti salah |
+| Review subagent | 4/4 tugas: 0 BLOCKER, 10 perlu perbaikan | **5/5 tugas** (T1–T4 `security`, T5 definisi `reviewer` dijalankan sebagai agen umum Opus karena subagent proyek tidak termuat, F26; penyimpangan diterima PO di sesi 2026-12-09): **3 BLOCKER, 23 perlu perbaikan**, semuanya direproduksi dengan test merah sebelum diperbaiki; 0 terbukti salah |
 | Review agen CI (baru) | Belum aktif | 20 run di 7 PR: 1 BLOCKER + 34 perlu perbaikan. Dari 24 yang diklasifikasi: **20 valid, 4 salah (17%)**; 11 tidak diklasifikasi (lihat bawah) |
 | Keputusan PO | 6, semua di sesi | Semua gerbang di sesi (Q2, G1, review plan, G2, G8) + keputusan di tengah implementasi: AC/NFR diperketat, AC-004-13 dipisah, aturan penyamaran (2×), batas global 600/menit, retry 503 di test flaky, PR fix terpisah |
 | Komentar review manusia | 0 | 0 |
@@ -103,7 +103,7 @@ Tindak lanjut 2026-12-08: saldo DeepSeek habis (HTTP 402) saat review PR #37. At
 | Rahasia uji berentropi rendah (F21) | Tidak ada temuan gitleaks di 9 PR. Data sintetis memakai pola nol dan domain `.test` |
 | Fitur AI/LLM 1.4 (A2–A12) | Diterapkan: eval sebagai check yang gagal di bawah ambang (belum required di `main`), penyamaran sebelum kirim, batas biaya & token per panggilan dicatat (`trace_id`, biaya A7), breaker + batas global, kill switch. Belum: pembanding baseline branch tujuan (A2), label eval oleh manusia |
 | Keputusan gerbang di sesi (F13) | Berlanjut tanpa pengecualian, termasuk keputusan yang dipicu temuan agen CI |
-| Tanpa PR bertumpuk (F10) | Berlanjut untuk PR: tidak ada PR yang dibuka di atas branch PR lain. **Menyimpang** dari CLAUDE.md ("mulai tugas berikutnya dari `main` setelah PR sebelumnya di-merge"): T1 dikerjakan lokal di atas PR #28 sebelum PR itu di-merge, sama seperti T4 fitur 003. Penyimpangan ini tidak ditanyakan ke PO; usulan F12 (branch lokal berantai diizinkan) masih terbuka |
+| Tanpa PR bertumpuk (F10) | Berlanjut untuk PR: tidak ada PR yang dibuka di atas branch PR lain. **Menyimpang** dari CLAUDE.md ("mulai tugas berikutnya dari `main` setelah PR sebelumnya di-merge"): T1 dikerjakan lokal di atas PR #28 sebelum PR itu di-merge, sama seperti T4 fitur 003. Penyimpangan ini tidak ditanyakan ke PO saat terjadi; **diterima PO di sesi 2026-12-09**, dan usulan F12 (branch lokal berantai diizinkan) tetap diteruskan ke standar |
 
 ## Definition of Done fitur 004
 
