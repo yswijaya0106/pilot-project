@@ -1,5 +1,5 @@
 # Agen review PR (standar 4.1, padanan GitHub dari 12.10). Aktif bila repository variable AI_REVIEW_ENABLED=true.
-# Provider (variable AI_REVIEW_PROVIDER): "deepseek" (bawaan; keputusan PO 2026-12-04 di sesi; secret DEEPSEEK_API_KEY,
+# Provider (variable AI_REVIEW_PROVIDER, aktif "claude" sejak 2026-12-08): "deepseek" (bawaan bila kosong; keputusan PO 2026-12-04 di sesi; secret DEEPSEEK_API_KEY,
 # variable opsional DEEPSEEK_MODEL dan DEEPSEEK_REASONING_EFFORT none/low/high/max, bawaan low) atau "claude" (secret ANTHROPIC_API_KEY + variable CLAUDE_CODE_VERSION yang di-pin).
 # Kill switch: setel AI_REVIEW_ENABLED ke apa pun selain "true". Agen gagal tidak pernah memblokir merge.
 name: ai-review
@@ -36,7 +36,7 @@ jobs:
       PR: ${{ github.event.pull_request.number || github.event.issue.number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, persist-credentials: false }   # model punya tool Read: token Actions tidak boleh ada di .git/config
       - name: kumpulkan input (lingkungan B hanya menerima teks)
         env: { GH_TOKEN: "${{ github.token }}" }
         run: bash scripts/ci/ai-review/collect.sh
@@ -50,9 +50,13 @@ jobs:
           env -i HOME="$HOME" PATH="$PATH" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" DEEPSEEK_API_KEY="$DEEPSEEK_API_KEY"
           DEEPSEEK_MODEL="$DEEPSEEK_MODEL" DEEPSEEK_REASONING_EFFORT="$DEEPSEEK_REASONING_EFFORT"
           python3 scripts/ci/ai-review/run_deepseek.py
+      - name: pasang Claude Code versi pin (tanpa secret)
+        if: vars.AI_REVIEW_PROVIDER == 'claude'
+        env: { CLAUDE_CODE_VERSION: "${{ vars.CLAUDE_CODE_VERSION }}" }
+        run: bash scripts/ci/ai-review/install-claude.sh
       - name: jalankan model Claude (tanpa token GitHub; hanya kunci model)
         if: vars.AI_REVIEW_PROVIDER == 'claude'
-        env: { ANTHROPIC_API_KEY: "${{ secrets.ANTHROPIC_API_KEY }}", CLAUDE_CODE_VERSION: "${{ vars.CLAUDE_CODE_VERSION }}" }
+        env: { ANTHROPIC_API_KEY: "${{ secrets.ANTHROPIC_API_KEY }}" }
         run: bash scripts/ci/ai-review/run.sh
       - name: posting review
         env: { GH_TOKEN: "${{ github.token }}" }
