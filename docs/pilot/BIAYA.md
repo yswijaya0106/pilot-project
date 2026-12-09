@@ -40,7 +40,7 @@ Tidak termasuk:
 
 1. **Cache read mendominasi.** Konteks sesi utama sudah ratusan ribu token, dan setiap permintaan membacanya ulang. Contohnya T3: 34 juta token cache read dari 38 permintaan, sekitar 0,9 juta per permintaan. Biaya hampir tidak bergantung pada ukuran perubahan kode, tetapi pada **panjang konteks × jumlah permintaan**. Implikasi untuk standar: sesi baru per tugas, atau kompaksi lebih awal, kemungkinan jauh lebih murah daripada satu sesi panjang untuk banyak tugas. Ini belum diukur dengan pembanding.
 2. **Tugas dokumen paling mahal** ($27,50). Penyebabnya: 4 putaran gerbang, 2 putaran revisi atas review agen CI, dan pembacaan dokumentasi penyedia dalam konteks yang sudah besar.
-3. **Subagent review murah dan sepadan.** Total $0,71–1,30 per tugas, sekitar 7–23% dari biaya tugas. Subagent menemukan 3 BLOCKER dan 23 PERLU PERBAIKAN di fitur 004, karena konteksnya bersih dan kecil.
+3. **Subagent review murah dan sepadan.** Total $0,71–1,30 per tugas: 7–23% dari biaya tugas kode (T2–T5), dan 3,3% untuk tugas dokumen. Subagent menemukan 3 BLOCKER dan 23 PERLU PERBAIKAN di fitur 004, karena konteksnya bersih dan kecil.
 4. **Batas jendela tidak presisi.** Jendela yang melewati malam (#31, #36) ikut memuat percakapan lain di sesi yang sama. Sebaliknya, kerja di tugas berikutnya yang dimulai sebelum merge (T1 lokal di atas #28) tercatat di jendela tugas sebelumnya. Angka per tugas ±1 tugas tetangga; total fitur lebih bisa diandalkan.
 
 ## Mencatat tugas berikutnya
