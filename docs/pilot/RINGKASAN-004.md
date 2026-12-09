@@ -134,6 +134,19 @@ Kandidat tambahan (perlu satu kemunculan lagi):
 - **Set eval dan prompt ditulis agen yang sama.** Label bukan dari manusia; mutasi prompt membantu, tetapi tidak menggantikan label independen.
 - **DDL migrasi berjalan di bawah `statement_timeout` 1 s.** Migrasi berat akan gagal; menunggu keputusan PO.
 
+## Kesiapan integrasi platform AI (fakta, tanpa perbaikan)
+
+Bagian ini dicatat atas permintaan sesi standar (disetujui PO di sesi, 2026-12-09) sebagai bahan aturan bersyarat v1.22: "jika organisasi punya platform AI (gateway model, katalog, agregasi token, FinOps, observability), wajib dipakai; jika belum, buat padanan lokal dengan antarmuka yang sama".
+
+| Kemampuan | Sudah terbukti di fitur 004 | Celah |
+|---|---|---|
+| Abstraksi provider | Interface `Classifier` (`internal/complaint/deepseek.go`); worker hanya bergantung pada interface itu. Test dan penyedia tiruan load test memakai jalur yang sama | Hanya satu provider (DeepSeek), tanpa failover ke provider/model lain |
+| Katalog model dan harga | Model (`deepseek-flash`), versi prompt (`keluhan-v1`), dan harga (USD 0,30/1,20 per 1 juta token) di-pin dan tercatat di setiap log panggilan | Model dan harga berupa konstanta kode, bukan katalog atau konfigurasi. Mengganti model atau harga berarti rilis kode |
+| Pencatatan token dan biaya per panggilan | `Usage{Input, Output, CacheHit}` dari respons penyedia; `CostUSD()`; log A7 per panggilan (`trace_id`, model, versi prompt, token, latensi); metrik `complaint_llm_tokens_total{kind}` dan `complaint_llm_cost_usd_total` | Token cache hit dicatat, tetapi `CostUSD()` menghitungnya dengan harga input penuh (tanpa diskon cache). Metrik tanpa label aplikasi/fitur/lingkungan, jadi tidak bisa diagregasi lintas aplikasi |
+| Anggaran dan alert biaya | Batas per panggilan (`max_tokens`), batas laju 600/menit per instance, breaker, kill switch | Tidak ada anggaran biaya (harian/bulanan) di aplikasi dan tidak ada alert biaya. Batas belanja hanya di sisi akun penyedia |
+| Observability lintas lapisan | `trace_id` dari request API disimpan di baris keluhan dan dibawa ke log worker | Tanpa tracing terdistribusi (tidak ada dependensi OpenTelemetry): permintaan API → antrean → panggilan model tidak tersambung dalam satu pohon span |
+| Biaya agen coding | Token agen review CI dicatat per run di ringkasan job | Biaya sesi agen coding lokal (termasuk subagent) belum pernah diukur; dicatat mulai `docs/pilot/BIAYA.md` |
+
 ## Keterbatasan (jujur)
 
 1. Waktu dinding tidak sebanding dengan 003: fitur 004 berjalan dalam dua sesi dengan jeda malam (T1 dan fix #36 masing-masing menunggu merge semalam). Kerja agen per tugas diambil dari commit merah pertama sampai PR dibuka.
